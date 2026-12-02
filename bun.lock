@@ -5,6 +5,7 @@
     "": {
       "name": "situations",
       "dependencies": {
+        "@lastdb/app-sdk": "0.26.0",
         "@sentry/node": "^10.65.0",
       },
       "devDependencies": {
@@ -21,6 +22,8 @@
     "@apm-js-collab/tracing-hooks": ["@apm-js-collab/tracing-hooks@0.10.1", "", { "dependencies": { "@apm-js-collab/code-transformer": "^0.15.0", "debug": "^4.4.1", "module-details-from-path": "^1.0.4" } }, "sha512-w2OWXR7FWrKqSziuE9+QclaZrStxO/8+OwbXM635s/zs0Eez1Qo3ivSPdB2WsaPY/iznKTytONPx/PitD7IXcA=="],
 
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
+
+    "@lastdb/app-sdk": ["@lastdb/app-sdk@0.26.0", "", {}, "sha512-LwUrOfk+dNq0+fOltsAGyoQE6XT+zT6PJC+o++CyHb3/z/mwCReBCCfpSd6odD9vj6wjC1o/hV2zpFvcDTh46Q=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
 

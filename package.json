@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@lastdb/app-sdk": "0.26.0",
     "@sentry/node": "^10.65.0"
   },
   "lastdb": {

@@ -110,6 +110,13 @@ def app_socket_proof(args, node, output):
     save(output / "app-socket-proof.json", {"complete": True, "app_socket": True, "launcher_environment_only": True})
 
 
+def app_api_version(node):
+    """The version a registry listing is filed under. It is the app API version, not the socket version."""
+    value = node.call("/api/version")[0].get("app_api_version")
+    require(isinstance(value, int) and value >= 1, "The node reports no app API version")
+    return value
+
+
 def prepare_registry_declarations(args, node, output, api):
     """Validate the actual manifest against the reopened home, without signing or publishing."""
     manifest = args.candidate / "lastdb-app.json"
@@ -198,7 +205,7 @@ def verify_registry(args, Node):
         (home / ".local/bin/lastdb").symlink_to(launcher)
         node.start()
         cloud_off(node, output, "start")
-        api = node.api_version
+        api = app_api_version(node)
         listing = run("resolve", cli + ["app", "list", "situations", "--channel", channel, "--json"],
                       read_json=True)
         require(listing.get("app_id") == "situations" and listing.get("channel") == channel
@@ -264,7 +271,7 @@ def arm(args, Node, cleanup, label, pair):
         if label == "candidate" and pair == 0:
             app_socket_proof(args, node, output)
             result["app_socket_proof"] = True
-            prepare_registry_declarations(args, node, output, api)
+            prepare_registry_declarations(args, node, output, app_api_version(node))
             result["registry_declarations_prepared"] = True
         result["pair"] = pair
         result["api_version"] = api

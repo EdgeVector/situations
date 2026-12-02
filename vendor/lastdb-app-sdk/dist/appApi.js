@@ -1,0 +1,306 @@
+/**
+ * App API: `POST /v1/read`, `POST /v1/write`, `POST /v1/x/changes`, and `POST /v1/x/databases`.
+ * A refused reply throws {@link AppApiError}. A failed read in a list is a result.
+ * Request and reply types live in `appApi.generated.ts`.
+ */
+import { appApiFailure } from './appApiError.js';
+import { APP_API_ERROR_CODES, APP_API_ERROR_REASONS, } from './appApi.generated.js';
+import { fileLinkBody, parseFile, parseInlineFile } from './appApiFile.js';
+import { UnexpectedResponseError } from './errors.js';
+import { isObject } from './responseParsers.js';
+export { AppApiError } from './appApiError.js';
+const READ_PATH = '/v1/read';
+const WRITE_PATH = '/v1/write';
+const CHANGES_PATH = '/v1/x/changes';
+const DATABASES_PATH = '/v1/x/databases';
+function invalid(message, body) {
+    return new UnexpectedResponseError(message, 200, body);
+}
+function listed(value, options) {
+    return options.includes(value);
+}
+async function postAppApi(ctx, path, body) {
+    const app = process.env.LASTDB_APP; // the app id, set by the launcher
+    const opts = app ? { body, headers: { 'X-LastDB-App': app } } : { body };
+    const res = await ctx.transport.send('POST', path, opts);
+    if (res.status !== 200)
+        throw appApiFailure(res.status, res.body);
+    return res.body;
+}
+function keyBody(key) {
+    const body = {};
+    if (key.hash !== undefined)
+        body.hash = key.hash;
+    if (key.range !== undefined)
+        body.range = key.range;
+    return body;
+}
+/** Text bounds for the primary key and a named key; lists of typed values for a marked field. */
+function rangeBody(range) {
+    const body = {};
+    const parts = range;
+    for (const name of ['hash', 'prefix', 'start', 'end']) {
+        const value = parts[name];
+        if (typeof value === 'string' || (name !== 'hash' && Array.isArray(value)))
+            body[name] = value;
+    }
+    return body;
+}
+function readItemBody(item) {
+    const body = { schema: item.schema };
+    if (item.database !== undefined)
+        body.database = item.database;
+    if (item.via !== undefined)
+        body.via = item.via;
+    if (item.limit !== undefined)
+        body.limit = item.limit;
+    if (item.cursor !== undefined)
+        body.cursor = item.cursor;
+    if (item.keys_only !== undefined)
+        body.keys_only = item.keys_only;
+    if (item.file !== undefined)
+        body.file = item.file;
+    if ('file_dir' in item && item.file_dir !== undefined)
+        body.file_dir = item.file_dir;
+    if (item.key !== undefined)
+        body.key = keyBody(item.key);
+    if (item.range !== undefined)
+        body.range = rangeBody(item.range);
+    return body;
+}
+function mutationBody(mutation) {
+    const body = {
+        schema: mutation.schema,
+        op: mutation.op,
+        key: keyBody(mutation.key),
+    };
+    if (mutation.database !== undefined)
+        body.database = mutation.database;
+    if (mutation.op === 'delete') {
+        body.revision = mutation.revision;
+        return body;
+    }
+    body.record = mutation.record;
+    if (mutation.file !== undefined) {
+        body.file = mutation.file === null ? null : fileLinkBody(mutation.file);
+    }
+    if (mutation.inline_file !== undefined) {
+        body.inline_file =
+            mutation.inline_file === null ? null : fileLinkBody(mutation.inline_file);
+    }
+    if (mutation.op === 'replace')
+        body.revision = mutation.revision;
+    return body;
+}
+function changesBody(options) {
+    const body = {};
+    if (options.after !== undefined)
+        body.after = options.after;
+    if (options.limit !== undefined)
+        body.limit = options.limit;
+    if (options.schemas !== undefined)
+        body.schemas = options.schemas;
+    if (options.database !== undefined)
+        body.database = options.database;
+    return body;
+}
+function parseKey(value, body) {
+    if (!isObject(value) || !('hash' in value) || !('range' in value)) {
+        throw invalid('app API returned an invalid key', body);
+    }
+    const hash = value['hash'];
+    const range = value['range'];
+    if ((hash !== null && typeof hash !== 'string') ||
+        (range !== null && typeof range !== 'string')) {
+        throw invalid('app API returned an invalid key', body);
+    }
+    return { hash, range };
+}
+function parseCursor(value, body) {
+    if (value === null)
+        return null;
+    if (typeof value === 'string')
+        return value;
+    throw invalid('app API returned an invalid cursor', body);
+}
+/** A missing key is absent. Null is not the contract: the node omits the key. */
+function parseAuthor(value, body) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value === 'string' && value.length > 0)
+        return value;
+    throw invalid('app API returned an invalid record', body);
+}
+function parseRecord(value, body) {
+    if (!isObject(value) || typeof value['revision'] !== 'string' || value['revision'].length === 0) {
+        throw invalid('app API returned an invalid record', body);
+    }
+    if (!isObject(value['record']))
+        throw invalid('app API returned an invalid record', body);
+    const record = {
+        key: parseKey(value['key'], body),
+        revision: value['revision'],
+        record: value['record'],
+        file: parseFile(value['file'], body),
+        inline_file: parseInlineFile(value['inline_file'], body),
+    };
+    const createdBy = parseAuthor(value['created_by'], body);
+    const updatedBy = parseAuthor(value['updated_by'], body);
+    if (createdBy !== undefined)
+        record.created_by = createdBy;
+    if (updatedBy !== undefined)
+        record.updated_by = updatedBy;
+    return record;
+}
+function parseItemError(value, body) {
+    const code = value['code'];
+    const message = value['message'];
+    if (typeof code !== 'string' || !listed(code, APP_API_ERROR_CODES) || typeof message !== 'string') {
+        throw invalid('app API returned an invalid read error', body);
+    }
+    const error = { code: code, message };
+    if ('index' in value) {
+        const index = value['index'];
+        if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) {
+            throw invalid('app API returned an invalid read error', body);
+        }
+        error.index = index;
+    }
+    if ('reason' in value) {
+        const reason = value['reason'];
+        if (typeof reason !== 'string' || !listed(reason, APP_API_ERROR_REASONS)) {
+            throw invalid('app API returned an invalid read error', body);
+        }
+        error.reason = reason;
+    }
+    return error;
+}
+function parseReadResult(value, body) {
+    if (!isObject(value))
+        throw invalid('app API returned an invalid read result', body);
+    if ('error' in value) {
+        const error = value['error'];
+        if (!isObject(error))
+            throw invalid('app API returned an invalid read error', body);
+        return { error: parseItemError(error, body) };
+    }
+    if (!('next_cursor' in value))
+        throw invalid('app API returned a read result with no cursor', body);
+    const nextCursor = parseCursor(value['next_cursor'], body);
+    if ('records' in value && !('keys' in value)) {
+        if (!Array.isArray(value['records']))
+            throw invalid('app API returned invalid records', body);
+        return { records: value['records'].map((row) => parseRecord(row, body)), next_cursor: nextCursor };
+    }
+    if ('keys' in value && !('records' in value)) {
+        if (!Array.isArray(value['keys']))
+            throw invalid('app API returned invalid keys', body);
+        return { keys: value['keys'].map((key) => parseKey(key, body)), next_cursor: nextCursor };
+    }
+    throw invalid('app API returned a read result with no records or keys', body);
+}
+function parseReadResults(body, expected) {
+    if (!isObject(body) || !Array.isArray(body['results']) || body['results'].length !== expected) {
+        throw invalid(`app read returned a malformed reply (expected ${expected} results)`, body);
+    }
+    return body['results'].map((item) => parseReadResult(item, body));
+}
+function parseWriteResult(body, expected) {
+    if (!isObject(body) || !Array.isArray(body['revisions'])) {
+        throw invalid('app API write returned an invalid receipt', body);
+    }
+    const revisions = [];
+    for (const revision of body['revisions']) {
+        if (typeof revision !== 'string' || revision.length === 0) {
+            throw invalid('app API write returned an invalid revision', body);
+        }
+        revisions.push(revision);
+    }
+    if (body['written'] !== expected || revisions.length !== expected) {
+        throw invalid('app API write returned an invalid written count', body);
+    }
+    return { status: 'applied', written: expected, revisions };
+}
+function parseWritePending(body) {
+    if (!isObject(body) ||
+        body['status'] !== 'pending' ||
+        typeof body['mutation_id'] !== 'string' ||
+        typeof body['submission_sequence'] !== 'number') {
+        throw new UnexpectedResponseError('app API write returned an invalid pending reply', 202, body);
+    }
+    return {
+        status: 'pending',
+        mutation_id: body['mutation_id'],
+        submission_sequence: body['submission_sequence'],
+    };
+}
+function parseCount(value, label, body) {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+        throw invalid(`app API changes returned an invalid ${label}`, body);
+    }
+    return value;
+}
+function parseChange(value, body) {
+    if (!isObject(value) || typeof value['schema'] !== 'string' || typeof value['deleted'] !== 'boolean') {
+        throw invalid('app API changes returned an invalid entry', body);
+    }
+    return {
+        seq: parseCount(value['seq'], 'seq', body),
+        schema: value['schema'],
+        key: parseKey(value['key'], body),
+        deleted: value['deleted'],
+    };
+}
+function parseChanges(body) {
+    if (!isObject(body) ||
+        typeof body['id'] !== 'string' ||
+        body['id'].length === 0 ||
+        typeof body['gap'] !== 'boolean' ||
+        !Array.isArray(body['changes'])) {
+        throw invalid('app API changes returned an invalid page', body);
+    }
+    return {
+        id: body['id'],
+        head: parseCount(body['head'], 'head', body),
+        through: parseCount(body['through'], 'through', body),
+        gap: body['gap'],
+        changes: body['changes'].map((entry) => parseChange(entry, body)),
+    };
+}
+export async function executeAppRead(ctx, reads) {
+    const body = await postAppApi(ctx, READ_PATH, { reads: reads.map(readItemBody) });
+    return parseReadResults(body, reads.length);
+}
+export async function executeAppWrite(ctx, mutations, idempotencyKey) {
+    const app = process.env.LASTDB_APP; // the app id, set by the launcher
+    const body = { mutations: mutations.map(mutationBody) };
+    const headers = app ? { 'X-LastDB-App': app } : {};
+    // The id of the proposal, where the write becomes one. A write the node applies does not read it.
+    if (idempotencyKey !== undefined)
+        headers['Idempotency-Key'] = idempotencyKey;
+    const opts = { body, headers };
+    const res = await ctx.transport.send('POST', WRITE_PATH, opts);
+    // 202: this node may only propose changes to the database. The write is a proposal now.
+    if (res.status === 202)
+        return parseWritePending(res.body);
+    if (res.status !== 200)
+        throw appApiFailure(res.status, res.body);
+    return parseWriteResult(res.body, mutations.length);
+}
+export async function executeAppChanges(ctx, options) {
+    const body = await postAppApi(ctx, CHANGES_PATH, changesBody(options));
+    return parseChanges(body);
+}
+/** `POST /v1/x/databases`. Accepts 200 and 202. The body is the owner JSON. */
+export async function executeAppDatabases(ctx, body, timeoutMs) {
+    const app = process.env.LASTDB_APP; // the app id, set by the launcher
+    const headers = app ? { 'X-LastDB-App': app } : undefined;
+    const res = await ctx.transport.send('POST', DATABASES_PATH, { body, headers, timeoutMs });
+    if (res.status !== 200 && res.status !== 202)
+        throw appApiFailure(res.status, res.body);
+    if (!isObject(res.body)) {
+        throw new UnexpectedResponseError('app API databases returned a reply that is not an object', res.status, res.body);
+    }
+    return res.body;
+}
+//# sourceMappingURL=appApi.js.map

@@ -1,6 +1,6 @@
 {
   "app_id": "situations",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "source": "https://github.com/EdgeVector/situations.git",
   "metadata": {
     "display_name": "situations",
@@ -10,6 +10,28 @@
   "run": {
     "runtime": "bun",
     "entrypoint": "src/cli.ts"
+  },
+  "dependencies": [],
+  "access": {
+    "read": [
+      "situations/Situation",
+      "situations/Notice",
+      "situations/IndexEntry",
+      "situations/NoticeHistory",
+      "situations/SituationAdminSnapshot",
+      "situations/SituationAdminPosture",
+      "situations/SituationAdminNotice"
+    ],
+    "write": [
+      "situations/Situation",
+      "situations/Notice",
+      "situations/IndexEntry",
+      "situations/NoticeHistory",
+      "situations/SituationAdminSnapshot",
+      "situations/SituationAdminPosture",
+      "situations/SituationAdminNotice"
+    ],
+    "extensions": []
   },
   "schemas": [
     {
@@ -793,9 +815,5 @@
     ],
     "post_install": [],
     "requires": []
-  },
-  "contract_surfaces": [
-    "http"
-  ],
-  "api_version": 40
+  }
 }

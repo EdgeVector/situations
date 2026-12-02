@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import { canonicalSchema } from "./canonical-vocabulary.ts";
-import { canonicalProfilesForHashes } from "./init-schema.ts";
 import { APP_SCHEMAS } from "./schema-layout.ts";
 
 import { parseArgs } from "node:util";
@@ -9,18 +8,9 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import pkg from "../package.json" with { type: "json" };
-import { FsituationsError, newNodeClient } from "./client.ts";
+import { FsituationsError } from "./client.ts";
 import { RecordConflict } from "./native-records.ts";
-import {
-  ConfigInvalidError,
-  ConfigMissingError,
-  CONFIG_VERSION,
-  defaultConfigPath,
-  resolveSocketPath,
-  writeConfig,
-  readConfigForInit,
-  type Config,
-} from "./config.ts";
+import { type Config } from "./config.ts";
 import { loadCtx } from "./context.ts";
 import {
   parseFieldProjection,
@@ -52,12 +42,7 @@ import {
   upsertNotice,
   type NoticeInput,
 } from "./notice.ts";
-import { resolveOrDeclareSchemaHashes } from "./init-schema.ts";
-import {
-  deliverPostureStatus,
-  publishPostureStatus,
-  type DeliveryRecipient,
-} from "./publish-status.ts";
+import { publishPostureStatus } from "./publish-status.ts";
 import { runDoctor } from "./doctor.ts";
 
 type CaptureSentryException = (error: unknown, tags?: Record<string, string>) => Promise<void>;
@@ -71,7 +56,6 @@ Usage:
   situations <command> [options]
 
 Commands:
-  init                 declare seven owned schemas and save their runtime addresses
   schema               print the exact definitions for the seven app record types
   doctor               check the index layout: schemas and unreadable entries (read only)
   put <json-file|- >   create/update a situation from JSON
@@ -81,7 +65,6 @@ Commands:
   notice               post a non-blocking agent-impact FYI notice
   notices              list recent notices (never blocks preflight)
   publish-status       write slim posture+notices snapshot to LastDB (--json)
-  deliver-status       publish + stage a situations slice delivery; --approve sends it
   which                print registry install path information
   version              print version
   help                 print this help
@@ -91,7 +74,6 @@ Common flags:
   --field <a,b,c>      project fields as plain tab-separated text — one row per
                        record, missing field → empty. Use this instead of
                        piping --json into python/node to pull one field.
-  --config <path>      config path (else $SITUATIONS_CONFIG, $FSITUATIONS_CONFIG, or ~/.situations/config.json)
 
 Notices are non-blocking: upgrades/restarts that other agents should treat as
 context, not policy. Situation preflight is unchanged.
@@ -108,20 +90,6 @@ Compatibility: the fsituations command remains an alias.`;
 
 export function usageFor(command: string): string {
   switch (command) {
-    case "init":
-      return `situations init
-
-Options:
-  --node-url <url>             loopback marker for local node (default http://127.0.0.1; transport is the Unix socket)
-  --schema-service-url <url>   schema service URL kept for diagnostics
-  --node-socket-path <path>    unix socket path (default ~/.lastdb/data/folddb.sock)
-  --user-hash <hash>           user hash; if omitted, asks node /api/auto_identity
-  --schema-hash <hash>         assert the canonical Situation definition identity
-  --notice-schema-hash <hash>  assert the canonical Notice definition identity
-  --config <path>              write config path
-
-Setup requires LastDB API 30 or later. It checks and declares seven native
-schemas, then saves their definition identities and runtime addresses.`;
     case "put":
       return `situations put <json-file|-> [--allow-global-scope] [--allow-prose-only-policy]
 
@@ -246,18 +214,17 @@ Examples:
 
 Print the schema payload(s) for publishing/loading. Default is all.`;
     case "doctor":
-      return `situations doctor [--json] [--config <path>]
+      return `situations doctor [--json]
 
 Read-only checks of the index layout. Exits 1 when a check fails.
-  - IndexEntry and NoticeHistory: loaded on the node, pinned in the config
   - each gate partition (active_situations, situation_history_days,
-    notice_history_days): can every entry be read?
-
-Run it after \`situations init\`.`;
+    notice_history_days): can every entry be read? A read of a schema the
+    node lacks fails and names it; install the app with
+    \`lastdb app install situations\`.`;
     case "publish-status":
       return `situations publish-status [--json] [--dry-run] [--since <dur>] [--notice-limit <n>]
 
-Write a privacy-safe admin deliverable snapshot to the local LastDB Mini socket:
+Write a privacy-safe admin snapshot to the app's LastDB socket:
   - situations/SituationAdminSnapshot key posture-latest, and posture-latest/page-0001
     and up when the lists need more than one page (each record stays under 64 KiB)
   - situations/SituationAdminPosture per active/monitoring situation
@@ -271,24 +238,6 @@ Examples:
   situations publish-status --json
   situations publish-status --since 2h --notice-limit 20
   situations publish-status --dry-run --json`;
-    case "deliver-status":
-      return `situations deliver-status [options]
-
-Publish the slim posture+notices slice, then stage a lastdb.slice.v1 delivery
-to the admin kanban-consumer (or documented twin). Pass --approve to send.
-
-Recipient keys are operational inputs (same bundle as kanban-consumer enroll).
-Do not commit them:
-
-  --recipient-pubkey / SITUATIONS_ADMIN_RECIPIENT_PUBKEY
-  --messaging-public-key / SITUATIONS_ADMIN_MESSAGING_PUBLIC_KEY
-  --messaging-pseudonym / SITUATIONS_ADMIN_MESSAGING_PSEUDONYM
-  --recipient-name / SITUATIONS_ADMIN_RECIPIENT_NAME
-
-Examples:
-  situations deliver-status --dry-run --json
-  situations deliver-status --max-records 50
-  situations deliver-status --approve --max-records 50`;
     case "which":
       return `situations which [--json] [--check]
 
@@ -331,8 +280,6 @@ async function main(argv: string[]): Promise<number> {
   switch (command) {
     case "schema":
       return schemaCmd(rest);
-    case "init":
-      return await initCmd(rest);
     case "doctor":
       return await doctorCmd(rest);
     case "put":
@@ -349,8 +296,6 @@ async function main(argv: string[]): Promise<number> {
       return await noticesCmd(rest);
     case "publish-status":
       return await publishStatusCmd(rest);
-    case "deliver-status":
-      return await deliverStatusCmd(rest);
     case "which":
       return whichCmd(rest);
     default:
@@ -480,91 +425,10 @@ function schemaCmd(rest: string[]): number {
   return 0;
 }
 
-async function initCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      "node-url": { type: "string", default: "http://127.0.0.1" },
-      "schema-service-url": { type: "string", default: "" },
-      "node-socket-path": { type: "string" },
-      "user-hash": { type: "string" },
-      "schema-hash": { type: "string" },
-      "notice-schema-hash": { type: "string" },
-      config: { type: "string" },
-      json: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("init"));
-    return 0;
-  }
-
-  const cfgPath = parsed.values.config ?? defaultConfigPath();
-  const previousConfig=existsSync(cfgPath)?readFileSync(cfgPath,"utf8"):null;
-  const existing = readConfigForInit(cfgPath);
-  const nodeUrl = parsed.values["node-url"] ?? "http://127.0.0.1";
-  const nodeSocketPath = parsed.values["node-socket-path"];
-  const userHash = parsed.values["user-hash"] ?? "";
-  const probe = newNodeClient({
-    baseUrl: nodeUrl,
-    userHash,
-    socketPath: resolveSocketPath(nodeSocketPath ? { nodeSocketPath } : undefined),
-  });
-  const identity = userHash ? { provisioned: true as const, userHash } : await probe.autoIdentity();
-  if (!identity.provisioned) {
-    throw new FsituationsError({
-      code: "missing_identity",
-      message: "Could not resolve a LastDB user identity.",
-      hint: "Pass --user-hash or provision the local node before running init.",
-    });
-  }
-
-  const node = newNodeClient({
-    baseUrl: nodeUrl, userHash: identity.userHash,
-    socketPath: resolveSocketPath(nodeSocketPath ? { nodeSocketPath } : undefined),
-  });
-  const { schemaHashes, schemaIdentities } = await resolveOrDeclareSchemaHashes(node, {
-    quiet: Boolean(parsed.values.json),
-    expectedIdentities: existing?.schemaIdentities,
-    requestedPins: {
-      situation: parsed.values["schema-hash"],
-      notice: parsed.values["notice-schema-hash"],
-    },
-  });
-  const { situation, notice, index_entry, notice_history } = schemaHashes;
-  const cfg: Config = {
-    configVersion: CONFIG_VERSION,
-    nodeUrl,
-    schemaServiceUrl: parsed.values["schema-service-url"] ?? "",
-    userHash: identity.userHash,
-    schemaHashes,
-    schemaIdentities,
-    schemaFieldAliases: canonicalProfilesForHashes(schemaHashes),
-    ...(nodeSocketPath ? { nodeSocketPath } : {}),
-  };
-  writeConfig(cfg, cfgPath, previousConfig);
-  if (parsed.values.json) {
-    console.log(JSON.stringify({
-      config: cfgPath,
-      schemaHash: situation,
-      noticeSchemaHash: notice,
-      indexEntrySchemaHash: index_entry,
-      noticeHistorySchemaHash: notice_history,
-      userHash: identity.userHash,
-    }, null, 2));
-  } else {
-    console.log(`wrote ${cfgPath}`);
-  }
-  return 0;
-}
-
 async function doctorCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
@@ -574,7 +438,7 @@ async function doctorCmd(rest: string[]): Promise<number> {
     console.log(usageFor("doctor"));
     return 0;
   }
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   const checks = await runDoctor(node, cfg);
   if (parsed.values.json) {
     console.log(JSON.stringify(checks, null, 2));
@@ -590,7 +454,6 @@ async function putCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       "allow-global-scope": { type: "boolean", default: false },
       "allow-prose-only-policy": { type: "boolean", default: false },
@@ -618,7 +481,7 @@ async function putCmd(rest: string[]): Promise<number> {
   rejectProseOnlyPolicy(input as unknown as Record<string, unknown>, {
     allowProseOnly: Boolean(parsed.values["allow-prose-only-policy"]),
   });
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   const result = await upsertSituation(node, cfg, input, {
     allowProseOnly: Boolean(parsed.values["allow-prose-only-policy"]),
   });
@@ -634,7 +497,6 @@ async function listCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       all: { type: "boolean", default: false },
       field: { type: "string", multiple: true },
@@ -647,7 +509,7 @@ async function listCmd(rest: string[]): Promise<number> {
     return 0;
   }
   const fields = parseFieldProjection(parsed.values.field);
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   // `--all` drains keyed day-bucket history; the default path point-reads the
   // active-situations index.
   const visible = parsed.values.all
@@ -685,7 +547,6 @@ async function showCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       field: { type: "string", multiple: true },
       help: { type: "boolean", short: "h" },
@@ -699,7 +560,7 @@ async function showCmd(rest: string[]): Promise<number> {
   const fields = parseFieldProjection(parsed.values.field);
   const slug = parsed.positionals[0];
   if (!slug) throw new FsituationsError({ code: "missing_slug", message: "Missing situation slug." });
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   const situation = await requireSituation(node, cfg, slug);
   if (fields.length > 0) {
     printFieldProjection([situation as unknown as FieldProjectionSource], fields, (line) =>
@@ -715,7 +576,6 @@ async function preflightCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       action: { type: "string" },
       repo: { type: "string" },
       system: { type: "string" },
@@ -747,7 +607,7 @@ async function preflightCmd(rest: string[]): Promise<number> {
   try {
     const situations = parsed.values.file
       ? [loadSituationFile(parsed.values.file)]
-      : await listSituationsFromConfig(parsed.values.config);
+      : await listSituationsFromConfig();
     result = preflight(situations, {
       action,
       repo: parsed.values.repo,
@@ -813,7 +673,6 @@ async function noticeCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       title: { type: "string" },
       kind: { type: "string" },
@@ -843,7 +702,7 @@ async function noticeCmd(rest: string[]): Promise<number> {
     });
   }
 
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   requireNoticeSchema(cfg);
 
   let expires_at = parsed.values["expires-at"];
@@ -887,7 +746,6 @@ async function noticePutCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
@@ -907,7 +765,7 @@ async function noticePutCmd(rest: string[]): Promise<number> {
   }
   const body = file === "-" ? await new Response(Bun.stdin.stream()).text() : readFileSync(file, "utf8");
   const raw = JSON.parse(body) as NoticeInput;
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   requireNoticeSchema(cfg);
   // Validate early so bad JSON fails before network.
   normalizeNotice(raw);
@@ -924,7 +782,6 @@ async function noticeShowCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       field: { type: "string", multiple: true },
       help: { type: "boolean", short: "h" },
@@ -940,7 +797,7 @@ async function noticeShowCmd(rest: string[]): Promise<number> {
     throw new FsituationsError({ code: "missing_slug", message: "Missing notice slug." });
   }
   const fields = parseFieldProjection(parsed.values.field);
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   requireNoticeSchema(cfg);
   const notice = await requireNotice(node, cfg, slug);
   if (fields.length > 0) {
@@ -957,7 +814,6 @@ async function noticesCmd(rest: string[]): Promise<number> {
   const parsed = parseArgs({
     args: rest,
     options: {
-      config: { type: "string" },
       json: { type: "boolean", default: false },
       all: { type: "boolean", default: false },
       since: { type: "string" },
@@ -974,7 +830,7 @@ async function noticesCmd(rest: string[]): Promise<number> {
     return 0;
   }
   const fields = parseFieldProjection(parsed.values.field);
-  const { cfg, node } = loadCtx({ configPath: parsed.values.config });
+  const { cfg, node } = loadCtx();
   requireNoticeSchema(cfg);
   const all = await listNoticesIndexed(node, cfg, {
     all: parsed.values.all,
@@ -1017,8 +873,8 @@ function requireNoticeSchema(cfg: Config): void {
   if (hasNoticeSchema(cfg)) return;
   throw new FsituationsError({
     code: "notice_schema_missing",
-    message: "No Notice schema hash in config.",
-    hint: "Run `situations init` (re-declares Notice on Mini) or pass --notice-schema-hash.",
+    message: "No Notice schema name is known.",
+    hint: "Reinstall the app with `lastdb app install situations`.",
   });
 }
 
@@ -1030,7 +886,6 @@ async function publishStatusCmd(rest: string[]): Promise<number> {
       "dry-run": { type: "boolean" },
       since: { type: "string" },
       "notice-limit": { type: "string" },
-      config: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: false,
@@ -1045,14 +900,13 @@ async function publishStatusCmd(rest: string[]): Promise<number> {
     return 2;
   }
 
-  const { cfg, node } = loadCtx({ configPath: values.config });
+  const { cfg, node } = loadCtx();
   const result = await publishPostureStatus({
     node,
     cfg,
     dryRun: values["dry-run"] === true,
     noticeSince: values.since,
     noticeLimit,
-    socketPath: resolveSocketPath(cfg),
   });
   if (values.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -1068,114 +922,6 @@ async function publishStatusCmd(rest: string[]): Promise<number> {
   return 0;
 }
 
-async function deliverStatusCmd(rest: string[]): Promise<number> {
-  const { values } = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean" },
-      "dry-run": { type: "boolean" },
-      approve: { type: "boolean" },
-      since: { type: "string" },
-      "notice-limit": { type: "string" },
-      "max-records": { type: "string" },
-      "recipient-pubkey": { type: "string" },
-      "recipient-name": { type: "string" },
-      "messaging-public-key": { type: "string" },
-      "messaging-pseudonym": { type: "string" },
-      config: { type: "string" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (values.help) {
-    console.log(usageFor("deliver-status"));
-    return 0;
-  }
-  const noticeLimit = parsePositiveIntFlag(values["notice-limit"], "--notice-limit");
-  if (noticeLimit instanceof Error) {
-    console.error(noticeLimit.message);
-    return 2;
-  }
-  const maxRecords = parsePositiveIntFlag(values["max-records"], "--max-records");
-  if (maxRecords instanceof Error) {
-    console.error(maxRecords.message);
-    return 2;
-  }
-
-  const recipient: DeliveryRecipient = {
-    recipientPubkey: firstString(
-      values["recipient-pubkey"],
-      process.env.SITUATIONS_ADMIN_RECIPIENT_PUBKEY,
-    ),
-    messagingPublicKey: firstString(
-      values["messaging-public-key"],
-      process.env.SITUATIONS_ADMIN_MESSAGING_PUBLIC_KEY,
-    ),
-    messagingPseudonym: firstString(
-      values["messaging-pseudonym"],
-      process.env.SITUATIONS_ADMIN_MESSAGING_PSEUDONYM,
-    ),
-    recipientDisplayName: firstString(
-      values["recipient-name"],
-      process.env.SITUATIONS_ADMIN_RECIPIENT_NAME,
-    ),
-  };
-  const missing = [
-    ["--recipient-pubkey", recipient.recipientPubkey],
-    ["--messaging-public-key", recipient.messagingPublicKey],
-    ["--messaging-pseudonym", recipient.messagingPseudonym],
-  ].filter(([, value]) => !value);
-  if (missing.length > 0) {
-    console.error(
-      `missing ${missing.map(([flag]) => flag).join(", ")} (or SITUATIONS_ADMIN_RECIPIENT_PUBKEY / SITUATIONS_ADMIN_MESSAGING_PUBLIC_KEY / SITUATIONS_ADMIN_MESSAGING_PSEUDONYM)`,
-    );
-    return 2;
-  }
-
-  const { cfg, node } = loadCtx({ configPath: values.config });
-  const result = await deliverPostureStatus({
-    node,
-    cfg,
-    recipient,
-    approve: values.approve === true,
-    dryRun: values["dry-run"] === true,
-    noticeSince: values.since,
-    noticeLimit,
-    maxRecords,
-    socketPath: resolveSocketPath(cfg),
-  });
-  if (values.json) {
-    console.log(JSON.stringify(result, null, 2));
-    return 0;
-  }
-  if (result.dryRun) {
-    console.log(
-      `DRY-RUN situations delivery posture=${result.posture.length} notices=${result.notices.length} max_records=${result.deliveryRequest.max_records}`,
-    );
-    console.log(
-      `schemas snapshot=${result.schemaHashes.snapshot} posture=${result.schemaHashes.posture} notice=${result.schemaHashes.notice}`,
-    );
-    return 0;
-  }
-  if (!result.staged) {
-    console.error("delivery stage returned no result");
-    return 1;
-  }
-  if (result.approved) {
-    console.log(
-      `DELIVERED situations posture delivery_id=${result.approved.deliveryId} shared=${result.approved.shared} message_type=${result.approved.messageType}`,
-    );
-  } else {
-    console.log(
-      `STAGED situations posture delivery_id=${result.staged.deliveryId} records=${result.staged.recordCount}; re-run with --approve to send`,
-    );
-  }
-  console.log(
-    `schemas snapshot=${result.schemaHashes.snapshot} posture=${result.schemaHashes.posture} notice=${result.schemaHashes.notice}`,
-  );
-  return 0;
-}
-
 function parsePositiveIntFlag(value: string | undefined, name: string): number | undefined | Error {
   if (value === undefined) return undefined;
   const parsed = Number(value);
@@ -1183,12 +929,8 @@ function parsePositiveIntFlag(value: string | undefined, name: string): number |
   return parsed;
 }
 
-function firstString(...values: Array<string | undefined>): string {
-  return values.find((value) => value && value.trim())?.trim() ?? "";
-}
-
-async function listSituationsFromConfig(configPath?: string): Promise<Situation[]> {
-  const { cfg, node } = loadCtx({ configPath });
+async function listSituationsFromConfig(): Promise<Situation[]> {
+  const { cfg, node } = loadCtx();
   // preflight() only ever looks at active/monitoring situations, so the
   // indexed (cheap) read is always sufficient here.
   return await listActiveSituationsIndexed(node, cfg);
@@ -1270,9 +1012,7 @@ if (import.meta.main) {
     .catch((err) => {
       if (
         err instanceof FsituationsError ||
-        err instanceof RecordConflict ||
-        err instanceof ConfigMissingError ||
-        err instanceof ConfigInvalidError
+        err instanceof RecordConflict
       ) {
         console.error(`situations: ${err.message}`);
         if (err instanceof FsituationsError && err.hint) console.error(`hint: ${err.hint}`);

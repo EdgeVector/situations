@@ -5,9 +5,8 @@ import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { APP_SCHEMAS } from "../src/schema-layout.ts";
-import { canonicalProfilesForHashes, resolveOrDeclareSchemaHashes } from "../src/init-schema.ts";
+import { appConfig, canonicalProfilesForHashes, type Config } from "../src/config.ts";
 import { fieldValueBytes } from "../src/field-value-size.ts";
-import type { Config } from "../src/config.ts";
 import { newNodeClient, type BatchMutationOp, type NodeClient } from "../src/client.ts";
 import { readPage, readResults } from "../src/native-records.ts";
 import type { Situation } from "../src/record.ts";
@@ -56,8 +55,9 @@ require(Number.isSafeInteger(count) &&
   count >= 64 &&
   count <= 256, "Use a declared 64 to 256 record seed.");
 const apiVersion = Number(args["api-version"]);
-require(Number.isInteger(apiVersion) && apiVersion >= 30,
-  "The workload requires the native API.");
+// API 51 removed the app-sent named alternate keys.
+require(Number.isInteger(apiVersion) && apiVersion >= 51,
+  "The workload requires the marked-field API.");
 const active = args.label === "baseline" ? args.baseline! : args.candidate!;
 const load = (root: string, name: string): Promise<any> =>
   import(pathToFileURL(join(resolve(root), "src", name + ".ts")).href);
@@ -98,18 +98,12 @@ async function measure<T>(
   return result;
 }
 async function client(cfg?: Config): Promise<NodeClient> {
-  // Both arms use this revision's client. The baseline client still posts
-  // declare-schema intent "check", and current LastDB rejects that variant.
-  // Record, notice, and publication functions still load from the arm.
+  // Both arms use this revision's client. Record, notice, and publication
+  // functions still load from the arm. The run is on the owner socket of the
+  // generated node, outside the launcher, so the client sends no app header.
   return newNodeClient({
-    baseUrl: "http://127.0.0.1",
-    userHash: cfg?.userHash ?? "",
     socketPath: args.socket,
     schemaFieldAliases: cfg?.schemaFieldAliases,
-    schemaIdentitiesByAddress: cfg?.schemaIdentities && Object.fromEntries(
-      Object.entries(cfg.schemaIdentities).map(([key, identity]) => [cfg.schemaHashes[key], identity]),
-    ),
-    canonicalVocabulary: true,
     timeoutMs: 120000,
   });
 }
@@ -148,41 +142,39 @@ function observe(node: NodeClient): NodeClient {
   };
 }
 
+const loadConfig = (): Config => JSON.parse(readFileSync(args.config!, "utf8")) as Config;
+const saveConfig = (cfg: Config) => writeFileSync(args.config!, JSON.stringify(cfg, null, 2) + "\n");
+
+/** The identity of every schema the app owns, from the owner's schema list. */
+async function ownedSchemas(node: NodeClient): Promise<any[]> {
+  const directory = await node.rawCall("GET", "/api/schemas?include_full=true");
+  require(directory.status === 200, "The schema list was refused.");
+  const body = (directory.body as any)?.data ?? directory.body;
+  return body.schemas.filter((schema: any) => schema.owner_app_id === "situations");
+}
+
+/** Place the schemas the way the installer does: the arm's own manifest, through the owner socket. */
+async function placeSchemas(node: NodeClient, root: string): Promise<void> {
+  const manifest = JSON.parse(readFileSync(join(resolve(root), "lastdb-app.json"), "utf8"));
+  require(manifest.app_id === "situations" && Array.isArray(manifest.schemas) &&
+    manifest.schemas.length === APP_SCHEMAS.length, "lastdb-app.json does not list the seven Situations schemas.");
+  for (const schema of manifest.schemas) {
+    const reply = await node.rawCall("POST", "/api/apps/declare-schema", { app_id: manifest.app_id, schema });
+    require(reply.status === 200, `The node refused schema ${schema.name}.`);
+  }
+}
+
 async function setup(
   root: string,
   prior?: Config,
 ): Promise<{ node: NodeClient; cfg: Config }> {
-  let node = await client(prior);
-  const identity = await node.autoIdentity();
-  require(identity.provisioned, "The actual node did not provision an owner identity.");
-  node = await client({
-    ...prior,
-    userHash: identity.userHash,
-  } as Config);
-  const resolved = await resolveOrDeclareSchemaHashes(node, {
-    quiet: true,
-    expectedIdentities: prior?.schemaIdentities,
-  });
-  const hashes = resolved.schemaHashes ?? resolved;
-  const config = await load(root, "config");
+  const bare = await client(prior);
+  await placeSchemas(bare, root);
   const cfg: Config = {
-    ...prior,
-    configVersion: config.CONFIG_VERSION,
-    nodeUrl: "http://127.0.0.1",
-    schemaServiceUrl:
-      "https://axo709qs11.execute-api.us-east-1.amazonaws.com/v1",
-    userHash: identity.userHash,
-    nodeSocketPath: args.socket!,
-    schemaHashes: { ...prior?.schemaHashes, ...hashes },
-    schemaFieldAliases: {
-      ...prior?.schemaFieldAliases,
-      ...canonicalProfilesForHashes(hashes),
-    },
-    ...(resolved.schemaIdentities
-      ? { schemaIdentities: resolved.schemaIdentities }
-      : {}),
+    ...appConfig(),
+    schemaHashes: { ...prior?.schemaHashes, ...appConfig().schemaHashes },
   };
-  config.writeConfig(cfg, args.config);
+  saveConfig(cfg);
   return { node: observe(await client(cfg)), cfg };
 }
 
@@ -233,7 +225,6 @@ async function snapshot(
         ),
         metadata: row.metadata ?? null,
         revision: row.revision,
-        alternates: row.alternates,
       };
     }
   }
@@ -336,7 +327,7 @@ async function publish(
     ...cfg.schemaFieldAliases,
     ...canonicalProfilesForHashes(cfg.schemaHashes),
   };
-  (await load(root, "config")).writeConfig(cfg, args.config);
+  saveConfig(cfg);
 }
 
 async function runSetup(): Promise<void> {
@@ -400,43 +391,38 @@ async function runSetup(): Promise<void> {
 }
 
 async function runMeasure(): Promise<void> {
-  const config = await load(active, "config");
-  let cfg: Config = config.readConfig(args.config);
+  let cfg: Config = loadConfig();
   let node = observe(await client(cfg));
   require(same(
     await snapshot(node, cfg),
     read("seed-values.json"),
   ), "Reopen changed values or record metadata.");
   const beforeCfg = stable(cfg.schemaHashes);
-  const beforeIdentities = stable(cfg.schemaIdentities);
+  const identityOf = (rows: any[]) => Object.fromEntries(rows.map((schema) => [schema.name, schema.identity_hash]));
+  const beforeIdentities = stable(identityOf(await ownedSchemas(node)));
   if (args.label !== "baseline") {
     const repeated = await setup(active, cfg);
     cfg = repeated.cfg;
     node = repeated.node;
+    const owned = await ownedSchemas(node);
+    const version = await node.rawCall("GET", "/api/version");
+    const versionBody = (version.body as any)?.data ?? version.body;
     require(stable(cfg.schemaHashes) === beforeCfg &&
-      stable(cfg.schemaIdentities) === beforeIdentities &&
+      stable(identityOf(owned)) === beforeIdentities &&
       same(
         await snapshot(node, cfg),
         read("seed-values.json"),
-      ), "Repeat setup changed addresses or current values.");
-    const [directory, version] = await Promise.all([
-      node.rawCall("GET", "/api/schemas?include_full=true"),
-      node.rawCall("GET", "/api/version"),
-    ]);
-    const body = (directory.body as any)?.data ?? directory.body;
-    const versionBody = (version.body as any)?.data ?? version.body;
-    const owned = body.schemas.filter(
-      (schema: any) => schema.owner_app_id === "situations",
-    );
-    require(directory.status === 200 &&
-      version.status === 200 &&
-      versionBody.api_version >= 30 &&
+      ), "Repeat setup changed addresses, definition identities, or current values.");
+    // The installer places each schema under its fixed name. The app declares no
+    // named alternate key and marks no field: its entry partitions are records.
+    require(version.status === 200 &&
+      versionBody.api_version >= 51 &&
       owned.length === APP_SCHEMAS.length &&
       APP_SCHEMAS.every(({ key, definition }) => owned.some((schema: any) =>
         schema.name === cfg.schemaHashes[key] &&
-        schema.identity_hash === cfg.schemaIdentities?.[key] &&
         schema.record_keys?.primary?.kind === (definition.schema_type === "HashRange" ? "hash_range" : "hash") &&
-        same(schema.record_keys?.alternates, {}),
+        same(schema.record_keys?.alternates ?? {}, {}) &&
+        same(schema.field_keys ?? {}, {}),
       )), "The app does not own exactly the seven expected native record types.");
   }
   const record = await load(active, "record"),
@@ -518,7 +504,7 @@ async function runMeasure(): Promise<void> {
 if (args.mode === "setup") await runSetup();
 else if (args.mode === "measure") await runMeasure();
 else if (args.mode === "verify") {
-  const cfg = (await load(active, "config")).readConfig(args.config);
+  const cfg = loadConfig();
   require(same(
     await snapshot(await client(cfg), cfg),
     read("final-values.json"),

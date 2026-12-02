@@ -88,9 +88,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Two main-push runs sat in `bun install` with no output until the job limit.
+          # Bound each attempt (macOS has no `timeout`) and try again.
           for label in baseline candidate; do
             cd "$GITHUB_WORKSPACE/$label"
-            bun install --frozen-lockfile
+            for attempt in 1 2 3; do
+              perl -e 'alarm 120; exec @ARGV' bun install --frozen-lockfile && break
+              test "$attempt" -lt 3 || exit 1
+            done
           done
       - name: Compare exported app functions on fresh homes
         env:

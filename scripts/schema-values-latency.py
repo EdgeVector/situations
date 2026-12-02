@@ -89,17 +89,20 @@ def app_socket_proof(args, node, output):
               "blocked_actions": ["enable-ci"]}
     run("put", ["put", "-"], value=record)
     rows = json.loads(run("list", ["list", "--json"]))
-    require([row["slug"] for row in rows] == ["ci-app-socket"] and rows[0]["summary"] == record["summary"],
-            "The app-socket list does not return the written situation")
+    # The arm already seeded its own situations on this node, so the list holds them and the new one.
+    written = [row for row in rows if row["slug"] == "ci-app-socket"]
+    require(len(written) == 1 and written[0]["summary"] == record["summary"] and len(rows) == args.records + 1,
+            "The app-socket list does not return the written situation with the seeded ones")
     run("preflight-blocked", ["preflight", "--action", "enable-ci", "--repo", "EdgeVector/situations"], expect=3)
     run("preflight-allowed", ["preflight", "--action", "merge-pr", "--repo", "EdgeVector/situations"])
     run("notice", ["notice", "--title", "App socket proof", "--kind", "other", "--system", "ci", "--slug", "ci-app-socket-notice"])
     notices = json.loads(run("notices", ["notices", "--json"]))
-    require([row["slug"] for row in notices] == ["ci-app-socket-notice"], "The app-socket notice list differs")
+    require(sum(row["slug"] == "ci-app-socket-notice" for row in notices) == 1, "The app-socket notice list differs")
     checks = json.loads(run("doctor", ["doctor", "--json"]))
     require(checks and all(check["status"] == "ok" for check in checks), "The app-socket doctor check failed")
     published = json.loads(run("publish", ["publish-status", "--json"]))
-    require(published["dryRun"] is False and published["written"]["posture"] == 1, "The app-socket publication differs")
+    require(published["dryRun"] is False and published["written"]["posture"] == len(rows),
+            "The app-socket publication differs")
     # An app id without a grant is refused by the node, and the command fails closed.
     run("ungranted", ["list"], app="not-situations", expect=1)
     node.call("/api/apps/unregister", {"app": "situations"})

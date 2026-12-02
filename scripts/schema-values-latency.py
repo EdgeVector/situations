@@ -13,7 +13,8 @@ import sys
 OPERATIONS = ("point_read", "update", "notice_read", "active_list", "publication")
 # LastDB refuses a record above its record cap.
 RECORD_CAP_BYTES = 64 * 1024
-NATIVE_API = 40
+# API 51 removed the app-sent named alternate keys: a schema marks a field instead.
+NATIVE_API = 51
 
 
 def require(condition, message):
@@ -57,6 +58,53 @@ def finish_setup(node, output, cleanup):
     flushed = node.call("/api/db/flush", {})[0]
     require(flushed.get("durable") is True, "The app setup lacks a durable flush")
     save(output / "setup-cleanup.json", cleanup.request_and_wait(node))
+
+
+def app_socket_proof(args, node, output):
+    """Run the candidate CLI the way the launcher does: on the app socket, as a registered app, with its grant only."""
+    manifest = json.loads((args.candidate / "lastdb-app.json").read_text())
+    names = [schema["owner_app_id"] + "/" + schema["name"] for schema in manifest["schemas"]]
+    require(manifest.get("access") == {"read": names, "write": names, "extensions": []} and manifest.get("dependencies") == [],
+            "lastdb-app.json does not declare access to exactly its seven schemas")
+    node.call("/api/apps/register", {"app": "situations", "access": manifest["access"]})
+    app_socket = node.home / "apps.sock"
+    require(app_socket.exists(), "The node has no app socket")
+    scratch = node.root / "app-proof-home"
+    scratch.mkdir(mode=0o700)
+    base = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
+    base.update(HOME=str(scratch), TMPDIR=str(scratch), LASTDB_SUPPRESS_RECOVERY_PHRASE="1")
+
+    def run(phase, arguments, *, app="situations", value=None, expect=0):
+        # The launcher sets exactly these two names. Nothing names the owner socket.
+        env = {**base, "LASTDB_SOCKET_PATH": str(app_socket), "LASTDB_APP": app}
+        with (output / f"app-socket-{phase}.stderr").open("w") as err:
+            result = subprocess.run(["bun", str(args.candidate / "src/cli.ts"), *arguments],
+                                    input=json.dumps(value) if value is not None else "", env=env, cwd=args.candidate,
+                                    stdout=subprocess.PIPE, stderr=err, text=True, timeout=300)
+        require(result.returncode == expect, f"App socket step {phase} exited {result.returncode}, expected {expect}")
+        return result.stdout
+
+    record = {"slug": "ci-app-socket", "title": "App socket proof", "summary": "Written on the app socket",
+              "severity": "p3", "status": "active", "scope_repos": ["EdgeVector/situations"],
+              "blocked_actions": ["enable-ci"]}
+    run("put", ["put", "-"], value=record)
+    rows = json.loads(run("list", ["list", "--json"]))
+    require([row["slug"] for row in rows] == ["ci-app-socket"] and rows[0]["summary"] == record["summary"],
+            "The app-socket list does not return the written situation")
+    run("preflight-blocked", ["preflight", "--action", "enable-ci", "--repo", "EdgeVector/situations"], expect=3)
+    run("preflight-allowed", ["preflight", "--action", "merge-pr", "--repo", "EdgeVector/situations"])
+    run("notice", ["notice", "--title", "App socket proof", "--kind", "other", "--system", "ci", "--slug", "ci-app-socket-notice"])
+    notices = json.loads(run("notices", ["notices", "--json"]))
+    require([row["slug"] for row in notices] == ["ci-app-socket-notice"], "The app-socket notice list differs")
+    checks = json.loads(run("doctor", ["doctor", "--json"]))
+    require(checks and all(check["status"] == "ok" for check in checks), "The app-socket doctor check failed")
+    published = json.loads(run("publish", ["publish-status", "--json"]))
+    require(published["dryRun"] is False and published["written"]["posture"] == 1, "The app-socket publication differs")
+    # An app id without a grant is refused by the node, and the command fails closed.
+    run("ungranted", ["list"], app="not-situations", expect=1)
+    node.call("/api/apps/unregister", {"app": "situations"})
+    run("after-unregister", ["list"], expect=1)
+    save(output / "app-socket-proof.json", {"complete": True, "app_socket": True, "launcher_environment_only": True})
 
 
 def prepare_registry_declarations(args, node, output, api):
@@ -113,8 +161,8 @@ def owned_node(args, Node, output, prefix):
         binary, revision, output, temporary_directory=Path(os.environ["RUNNER_TEMP"]).resolve(),
                 environment={"LASTDB_SELF_METRICS_TO_DB": "false",
                     "LASTDB_BYTE_BACKUP_V2_ENABLED": "false", "LASTDB_TTL_SWEEP": "0"})
-    # Use the product CLI's normal socket path inside this CI-owned home.
-    node.socket = node.home / "data" / "folddb.sock"
+    # Use the product CLI's normal owner socket path inside this CI-owned home (format 16: <home>/folddb.sock).
+    node.socket = node.home / "folddb.sock"
     return node, revision, expected_version
 
 
@@ -130,7 +178,7 @@ def verify_registry(args, Node):
         cli = [str(args.daemon.with_name("lastdb")), "--data-dir", str(node.home)]
         app = [str(home / ".local/bin/situations")]
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "LASTDB_HOME": str(node.home),
-               "LASTDB_APPS_ROOT": str(app_root), "SITUATIONS_CONFIG": str(home / "situations.json"),
+               "LASTDB_APPS_ROOT": str(app_root),
                "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1", "GIT_TERMINAL_PROMPT": "0"}
 
         def run(phase, command, *, value=None, read_json=False):
@@ -140,6 +188,11 @@ def verify_registry(args, Node):
                                         text=True, check=True, timeout=300)
             return json.loads(result.stdout) if read_json else None
 
+        # An app that declares access has command links that point at `lastdb`, which starts it
+        # on the app socket. The fresh user home needs that program beside its links.
+        (home / ".local/bin").mkdir(parents=True, mode=0o700)
+        launcher = args.daemon.with_name("lastdb")
+        (home / ".local/bin/lastdb").symlink_to(launcher)
         node.start()
         cloud_off(node, output, "start")
         api = node.api_version
@@ -153,9 +206,9 @@ def verify_registry(args, Node):
         status, = run("status", cli + ["app", "status", "situations", "--check", "--json"], read_json=True)
         require(status.get("state") == "current" and status.get("installed_release") == args.candidate_revision
                 and status["receipt"]["trust"].startswith("pinned:") and status["receipt"]["listing"] == listing
-                and Path(app[0]).resolve().is_relative_to(app_root),
+                and Path(app[0]).resolve() == launcher.resolve()
+                and (app_root / "situations/current/source/lastdb-app.json").exists(),
                 "The active link or managed receipt does not match the signed release")
-        run("init", app + ["init"])
         record = {"slug": "ci-registry-reopen", "title": "Registry managed operation",
                   "summary": "Before update", "severity": "p3", "status": "active",
                   "scope_repos": ["EdgeVector/situations"]}
@@ -206,6 +259,8 @@ def arm(args, Node, cleanup, label, pair):
         require(json.loads((output / "final-reopen.json").read_text()).get("complete") is True,
                 "The final flush/reopen did not prove the complete app values")
         if label == "candidate" and pair == 0:
+            app_socket_proof(args, node, output)
+            result["app_socket_proof"] = True
             prepare_registry_declarations(args, node, output, api)
             result["registry_declarations_prepared"] = True
         result["pair"] = pair

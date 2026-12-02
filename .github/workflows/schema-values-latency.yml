@@ -26,8 +26,9 @@ env:
 jobs:
   compare:
     name: Actual app latency
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
+    runs-on: macos-15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -44,7 +45,7 @@ jobs:
           bun-version: '1.3.10'
       - name: Fetch and verify the latest lastdb nightly
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@9e14e0a569c77c7e7229ff9b6e00664c597ccabe
+        uses: EdgeVector/.github/lastdb-node@52abc7a93c834d25217ee1b36479fa9a74ec280b
         with:
           start: "false"
       - name: Require native schemas and name the daemon
@@ -59,7 +60,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          native='(.schemas | length == 7 and all(.[]; (.record_keys | type) == "object"))'
+          # Seven schemas, no named alternate key, no marked field, and access to exactly those seven.
+          native='([.schemas[] | "\(.owner_app_id)/\(.name)"]) as $names | (.schemas | length == 7 and all(.[]; .record_keys.alternates == {} and (has("field_keys") | not))) and .access == {"read": $names, "write": $names, "extensions": []} and .dependencies == []'
           jq -e "$native" candidate/lastdb-app.json > /dev/null
           printf 'tag=%s\noid=%s\nversion=%s\nlastdbd=%s\nsha256=%s\n' \
             "$TAG" "$OID" "$VERSION" "$LASTDBD" "$SHA256" >> "$GITHUB_OUTPUT"
@@ -137,7 +139,7 @@ jobs:
           python3 lastdb/scripts/benchmarks/artifact.py \
             --output "$RUNNER_TEMP/measurement-receipt"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/measurement.zip"
-          printf '%s  %s\n' "${ARTIFACT_SHA256#sha256:}" "$RUNNER_TEMP/measurement.zip" | sha256sum --check
+          printf '%s  %s\n' "${ARTIFACT_SHA256#sha256:}" "$RUNNER_TEMP/measurement.zip" | shasum -a 256 --check
           unzip -t "$RUNNER_TEMP/measurement.zip" > /dev/null
   benchmark-complete:
     if: ${{ always() }}

@@ -125,13 +125,21 @@ retry spam); not every PR merge.
 ## Install
 
 ```bash
-bun run install-shim
+lastdb app install situations
 ```
 
-By default that runs `lastdb app upgrade situations`. Set
-`SITUATIONS_INSTALL_DIRECT=1` to link `bin/situations` and the `fsituations`
-alias from this checkout instead. `SITUATIONS_INSTALL_BIN` or
-`FSITUATIONS_INSTALL_BIN` chooses the directory for that direct link.
+The manifest `lastdb-app.json` declares the LastDB access the app needs
+(read and write on its seven schemas) and lists the schemas. The installer
+places them under the fixed names `situations/<Name>`, and the command links
+`situations` and `fsituations` point at `lastdb`, which starts the app on the
+app socket with `LASTDB_SOCKET_PATH` and `LASTDB_APP` set. The app builds no
+socket path itself. Run outside the launcher (for example `bun src/cli.ts` in a
+checkout), it asks `lastdb status --json` for the owner socket.
+
+There is no setup command and no config file. A first install on a node that holds
+no Situations data places seven empty schemas. `situations list` then prints
+`No active situations.`, `notices` prints none, and `preflight` allows every
+action.
 
 To inspect the current install:
 
@@ -143,7 +151,7 @@ situations which --check
 `which --check` exits nonzero when the executable does not resolve under
 `~/.local/share/lastdb-apps/situations`.
 
-If Situations is not initialized, agents may continue read-only local
+If the Situation check cannot run, agents may continue read-only local
 inspection, but must not mutate shared systems until the Situation check
 succeeds or Tom explicitly clears the action. Shared-system mutations include
 CI changes, routine or automation restarts, deployment/release-gate changes, PR
@@ -162,7 +170,7 @@ Situation slug.
 
 The CLI initializes Sentry only when `OBS_SENTRY_DSN` is set. Without a DSN,
 startup and command behavior are unchanged. Unexpected top-level failures are
-reported with `service=situations-cli`; typed Situations/config errors keep
+reported with `service=situations-cli`; typed Situations errors keep
 their normal stderr and exit-code paths.
 
 Supported environment tags:
@@ -170,16 +178,14 @@ Supported environment tags:
 ```bash
 OBS_SENTRY_DSN=<resolved-at-launch>   # resolve from LastSecrets; do not commit raw DSNs
 OBS_SENTRY_ENVIRONMENT=dev            # optional
-OBS_SENTRY_RELEASE=situations@0.1.0   # optional; defaults to package version
+OBS_SENTRY_RELEASE=situations@0.2.0   # optional; defaults to package version
 ```
 
 ## Commands
 
 ```bash
 bun run src/cli.ts schema
-bun run src/cli.ts init     # once for a native home: declares and pins all seven schemas
-bun run src/cli.ts doctor   # read only: schemas and unreadable entries
-# optional pin: bun run src/cli.ts init --schema-hash <canonical-hash> --notice-schema-hash <hash>
+bun run src/cli.ts doctor   # read only: each gate partition can be read
 bun run src/cli.ts put <json-file>
 bun run src/cli.ts list
 bun run src/cli.ts list --field slug,status,severity
@@ -187,19 +193,17 @@ bun run src/cli.ts notice --title "…" --kind upgrade --system lastdbd
 bun run src/cli.ts notices --since 30m
 bun run src/cli.ts preflight --action enable-ci --repo EdgeVector/lastdb
 bun run src/cli.ts publish-status --json
-bun run src/cli.ts deliver-status --dry-run --json
 ```
 
 `preflight` exits `0` when the action is allowed and `3` when an active
 situation blocks the action or requires human clearance. Notices never change
 preflight exit codes.
 
-## Admin posture+notices deliver (dogfood)
+## Admin posture+notices publication
 
-`situations publish-status` / `situations deliver-status` close the gap between
-"situations data on Mini" and "admin can receive it over deliver", reusing the
-same `delivery_slice` / `lastdb.slice.v1` path as the kanban admin consumer
-(not a second transport).
+`situations publish-status` writes privacy-safe slim records to three
+publication schemas. The `deliver-status` command is removed: the LastDB route
+it called (`/api/sharing/deliver`) no longer exists.
 
 ### What gets published (privacy-safe only)
 
@@ -219,43 +223,18 @@ two total counts, and `schema_hashes_json`. To read a snapshot, read page 0 by
 key. If it holds both full lists, it is the only page. Otherwise the page size
 is the longer list on page 0, the page count is
 `ceil(max(posture_count, notice_count) / page size)`, and one batch read gets
-the other pages by key. `deliver-status` names every page key in its snapshot
-leg.
+the other pages by key.
 
 Active/monitoring posture only. Notices default to `--since 24h` (not expired).
 Full `phases_json`, preflight message bodies, and secret material are never
 written to these slim schemas.
 
-### Dogfood command (stage → approve → mailbox)
-
-v1 **reuses the existing kanban-consumer identity** (deliver is schema-agnostic).
-Pass the enrolled admin consumer keys as env/flags — do not commit them:
+### Publish command
 
 ```bash
-export SITUATIONS_ADMIN_RECIPIENT_PUBKEY=...      # ed25519 from enroll-kanban-consumer
-export SITUATIONS_ADMIN_MESSAGING_PUBLIC_KEY=...  # x25519 messaging public key
-export SITUATIONS_ADMIN_MESSAGING_PSEUDONYM=...   # consumer messaging pseudonym
-# optional:
-export SITUATIONS_ADMIN_RECIPIENT_NAME=admin
-
-# 1) Publish slim records on Mini
 situations publish-status --json
-
-# 2) Stage a delivery (prints delivery_id + record counts; no send yet)
-situations deliver-status --max-records 50
-
-# 3) Approve to seal + send delivery_slice through Exemem
-situations deliver-status --approve --max-records 50
-
-# Dry-run without Mini writes / network stage:
-situations deliver-status --dry-run --json
+situations publish-status --dry-run --json   # no write
 ```
-
-Non-secret evidence to record after a successful `--approve` run: `delivery_id`,
-`shared` count, `message_type` (`delivery_slice`), the three schema hashes, and
-`posture`/`notices` row counts. Mailbox poll + `openDelivery` with the admin
-consumer private key lives in the admin SPA / consumer tooling (sibling card
-`admin-situations-tab`), not in this CLI.
 
 ## Schema
 
@@ -267,19 +246,22 @@ bun run src/cli.ts schema --type all
 bun run src/cli.ts schema --type notice
 ```
 
-Setup requires LastDB API 30 or later. The app and its registry manifest
-declare the same seven schemas under the `situations` namespace. Each schema
-declares its primary key separately from its record fields. Setup checks all
-definitions before declaring them and reads them back before saving their
-runtime addresses and definition identities. The optional `--schema-hash`
-and `--notice-schema-hash` flags assert identities before any declaration.
+The app needs LastDB API 51 or later (the removal of named alternate keys). The
+app and its registry manifest declare the same seven schemas under the
+`situations` namespace. Each schema declares its primary key separately from
+its record fields. The installer places them from the manifest.
+
+No schema names an alternate key and no field is marked as an alternate key.
+The entry partitions below are ordinary records under a hash and range, not
+alternate keys, so LastDB computes nothing for them. The CI manifest check
+requires that `record_keys.alternates` is empty and that no schema has
+`field_keys`.
 
 Canonical field reuse shares definitions only. The seven record types keep
 their own values. The publication records contain summaries; they do not use
-alternate keys on the full source records. A publication request uses the saved
-owned schemas and one batch for each bounded set of writes.
+alternate keys on the full source records. A publication request uses the fixed
+owned schema names and one batch for each bounded set of writes.
 
-The CLI checks the saved schema identities against the selected node.
 Partial edits preserve unmodified fields and metadata. A revision conflict
 causes the app to read the record again and recalculate its index changes.
 
@@ -370,10 +352,9 @@ written before a policy exists will never expire.
 Publication uses their exact names, descriptions, types, and versions.
 The command interface keeps its local names.
 Exact-schema maps translate projections, mutations, batches, and schema metadata.
-Delivery field selections use the same canonical vocabulary.
 Record values, keys, cursors, and JSON payloads remain intact.
 
-Fresh-home init submits canonical definitions through normal schema declarations.
+The installer submits the canonical definitions in `lastdb-app.json` through normal schema declarations.
 The schema service checks names, definitions, types, and concept reuse for every caller.
 No special vocabulary key or operator approval path exists.
 Full timestamps use `DateTime`; optional expiration dates and decimal counts keep explicit text definitions.

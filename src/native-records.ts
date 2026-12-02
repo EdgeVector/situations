@@ -6,7 +6,6 @@ export type QueryRow = {
   fields: Fields;
   key: RecordKey;
   revision: string;
-  alternates: Record<string, RecordKey | null>;
   metadata: Fields | null;
 };
 export type QueryFilter = Record<string, unknown>;
@@ -85,7 +84,7 @@ export function readPage(body: unknown, filter: QueryFilter): { rows: QueryRow[]
     if (span.hash === value.key.hash && span.end === value.key.range) return [];
     if (!filterCovers(filter, value.key)) throw new Error("LastDB returned an out-of-range record.");
     return [{ fields: value.record, key: value.key, revision: value.revision,
-      alternates: {}, metadata: value.file === null ? null : { file: value.file } }];
+      metadata: value.file === null ? null : { file: value.file } }];
   });
   return { rows, hasMore: result.next_cursor !== null, cursor: result.next_cursor };
 }
@@ -109,7 +108,12 @@ export function readResults(body: unknown, count: number): unknown[] {
     throw new Error("LastDB did not confirm every requested read.");
   }
   for (const item of result.results) {
-    if (!isObject(item) || item.error) throw new Error("LastDB refused a requested read.");
+    if (!isObject(item)) throw new Error("LastDB refused a requested read.");
+    if (item.error) {
+      const error = object(item.error);
+      const detail = [error.code, error.message].filter((part): part is string => typeof part === "string").join(": ");
+      throw new Error(`LastDB refused a requested read${detail ? `: ${detail}` : ""}.`);
+    }
   }
   return result.results;
 }

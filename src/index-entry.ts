@@ -20,7 +20,6 @@ import {
 } from "./client.ts";
 import { fieldValueBytes } from "./field-value-size.ts";
 import type { Config } from "./config.ts";
-import { resolveLoadedLayoutHashes } from "./init-schema.ts";
 import {
   INDEX_ENTRY_MARKER,
   INDEX_ENTRY_MAX_BYTES,
@@ -124,49 +123,21 @@ function schemaOf(layout: Layout, store: StoreKind): string {
   return store === "notice" ? layout.notice : layout.entry;
 }
 
-const layoutMemo = new WeakMap<object, Promise<Layout | null>>();
-
 /**
- * The entry layout, or null when the node does not have both schemas.
- *
- * A config pin wins, and with BOTH pins set the node is not asked at all. With a
- * pin missing the node's loaded schemas are used (`GET /api/schemas`, one call
- * per run), so a config that cannot be written (a read-only home) still reaches
- * the entries. Never declares.
+ * The entry layout. The installer places both schemas under fixed names, so
+ * this never asks the node. A node that lacks them refuses the first read
+ * with an unknown-schema error that names the schema.
  */
-export function resolveLayout(node: NodeClient, cfg: Config): Promise<Layout | null> {
-  let pending = layoutMemo.get(cfg);
-  if (!pending) {
-    pending = (async () => {
-      const pinnedEntry = cfg.schemaHashes[STORES.entry.configKey];
-      const pinnedNotice = cfg.schemaHashes[STORES.notice.configKey];
-      // Both pins set: no schema-list call. `GET /api/schemas` lists every schema
-      // the node has, and a preflight runs before every automation action, so a
-      // pinned config must not pay for it (and must not fail closed because a
-      // slow node was slow to list them).
-      if (pinnedEntry && pinnedNotice) {
-        return { entry: pinnedEntry, notice: pinnedNotice };
-      }
-      const loaded = await resolveLoadedLayoutHashes(node);
-      const entry = pinnedEntry || loaded.index_entry;
-      const notice = pinnedNotice || loaded.notice_history;
-      return entry && notice ? { entry, notice } : null;
-    })();
-    layoutMemo.set(cfg, pending);
-  }
-  return pending;
+export function resolveLayout(_node: NodeClient, cfg: Config): Promise<Layout> {
+  return Promise.resolve({
+    entry: cfg.schemaHashes[STORES.entry.configKey]!,
+    notice: cfg.schemaHashes[STORES.notice.configKey]!,
+  });
 }
 
-/** The layout for a read or a write. Missing schemas fail closed: an empty answer would skip the gate. */
-export async function requireLayout(node: NodeClient, cfg: Config): Promise<Layout> {
-  const layout = await resolveLayout(node, cfg);
-  if (layout) return layout;
-  throw new FsituationsError({
-    code: "index_layout_missing",
-    message:
-      "`situations init` has not been run on this node (IndexEntry and NoticeHistory are not loaded): run `situations init`, then retry.",
-    hint: "A command never declares a schema itself, so it fails before it reads or writes anything.",
-  });
+/** The layout for a read or a write. */
+export function requireLayout(node: NodeClient, cfg: Config): Promise<Layout> {
+  return resolveLayout(node, cfg);
 }
 
 // ---------------------------------------------------------------------------

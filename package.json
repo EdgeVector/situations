@@ -1,6 +1,6 @@
 {
   "name": "situations",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Situations app over LastDB: active operational posture, phases, agent preflight policy, and non-blocking agent-impact notices.",
   "private": true,
   "license": "MIT",
@@ -20,7 +20,7 @@
     "@sentry/node": "^10.65.0"
   },
   "lastdb": {
-    "minApiVersion": 40
+    "minApiVersion": 51
   },
   "devDependencies": {
     "@types/bun": "latest",

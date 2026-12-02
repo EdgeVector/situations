@@ -1,25 +1,23 @@
 /**
  * @lastdb/app-sdk — the runtime SDK for LastDB apps.
  *
- * Wraps a node's production `/api/*` surface: connect → request consent →
- * await grant → query/mutate with the granted capability. See the README for
- * a 10-line quickstart.
+ * Wraps a node's Unix-socket data plane. Record calls are the app API
+ * (`read`, `write`, `changes`). The owner socket still serves databases,
+ * share proposals, sharing status, version, and the schema list.
  */
-export { connect, LastDbClient, parseAutoIdentityResponse, parseNodeVersion, parseSchemaListResponse, parseListResponse, parseQueryResponse, resolveLoadedSchema, parseSearchResponse, parseChangesResponse, } from './client.js';
-export type { AwaitConsentOptions, LastDbClientOptions } from './client.js';
-export { LASTDB_API_ROUTES, LASTDB_SDK_API_VERSION, LASTDB_UDS_SHARED_ROUTES, } from './apiRoutes.js';
-export { LASTDB_DB_ENV, LASTDB_DB_HEADER, PERSONAL_DB_LOCATOR, DbLocatorError, orgDb, parseDbLocator, personalDb, resolveDbLocator, } from './dbHandle.js';
-export type { DbHandle, DbHashHandle, OrgDbHandle, PersonalDbHandle, } from './dbHandle.js';
-export { ownerClient } from './ownerClient.js';
-export type { OwnerClientOptions } from './ownerClient.js';
-export { capabilityStoreKey, defaultCapabilityStore, DEFAULT_KEYCHAIN_SERVICE, FileCapabilityStore, KeychainUnavailableError, KeychainWithFileFallbackStore, loadCapabilityOrThrow, MacKeychainStore, } from './capabilityStore.js';
-export type { CapabilityStore, LoadOptions, SecurityRunner, SecurityRunResult, } from './capabilityStore.js';
-export { canonicalize, canonicalizeBytes, JcsError } from './jcs.js';
-export { CAPABILITY_GRANT_PURPOSE, decodeCapabilityBlob, sha256Hex, tokenIntegrityValid, verifyCapabilityBlob, } from './capabilityToken.js';
-export type { CapabilityBlobProblem, CapabilityBlobVerification, CapabilityToken, SignatureEnvelope, } from './capabilityToken.js';
-export { discoverTransport, httpTransport, udsTransport, REQUEST_ID_HEADER, } from './transport.js';
-export type { Transport, RawResponse } from './transport.js';
-export type { ConnectOptions, ConsentScope, AutoIdentityResult, KeyValue, ListOptions, ListRecordKey, ListResult, LoadedSchema, NodeVersion, RequestConsentResult, QueryAllOptions, QueryFieldPredicate, QueryFilter, QueryPage, QueryResult, QueryRow, RecordMetadata, SchemaDescriptor, CasExpectation, MutationCloudCaptureReceipt, MutationCloudCaptureState, MutationCloudPublication, MutationCloudPublicationReceipt, MutationCloudPublicationState, MutationCloudPublicationTarget, MutationDurability, MutationOp, MutationResult, ChangesOptions, ChangeEvent, ChangesResult, SearchOptions, SearchHit, SearchResult, Row, RowFields, SchemaAdapter, SchemaMapping, ResolveResult, SchemaResolver, SchemaResolverResult, JsonValue, } from './types.js';
-export { FoldDbError, AuthenticationRequiredError, TransportError, UnexpectedResponseError, UnknownAppError, AppInSandboxError, InvalidScopeError, ConsentDeniedError, CapabilityRevokedError, ConsentExpiredError, ConsentRequestNotFoundError, ConsentTimeoutError, PermissionDeniedError, QueryPaginationError, FullScanNotAllowedError, CapabilityDeniedError, CapabilityVerificationError, CasConflictError, RequestRejectedError, NodeTooOldError, nodeTooOldMessage, CapabilityNotFoundError, classifyPermissionReason, CAPABILITY_DENIAL_REASONS, isCapabilityDenialReason, capabilityDenialReaction, } from './errors.js';
-export type { AuthenticationRequiredReason, PermissionCategory, CapabilityDenialReason, CapabilityDenialDetail, CapabilityDenialReaction, CasConflictDetail, NodeTooOldDetail, NodeTooOldReason, TransportErrorKind, } from './errors.js';
+export { connect, LastDbClient, ownerClient } from './client.js';
+export type { LastDbClientOptions, OwnerClientOptions } from './client.js';
+export { AppApiError } from './appApi.js';
+export type { AppRegistration, DatabasesReplyFor } from './appApi.js';
+export type { ChangeEntry, ChangesReply, ChangesRequest, DatabaseName, DatabaseSelector, DatabasesAcceptLinkRequest, DatabasesBootstrapRelayReply, DatabasesBootstrapRelayRequest, DatabasesGrantMember, DatabasesGrantReply, DatabasesGrantRequest, DatabasesGrantsReply, DatabasesGrantsRequest, DatabasesHead, DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesCreateRequest, DatabasesDatabaseReply, DatabasesDeclareReply, DatabasesDeclareRequest, DatabasesListItem, DatabasesListReply, DatabasesListRequest, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt, DatabasesRetention, DatabasesReply, DatabasesRequest, DatabasesSchema, DatabasesSchemasReply, DatabasesSchemasRequest, DatabasesShareLinkReply, DatabasesShareLinkRequest, DatabasesSpec, DatabasesStatusReply, DefinitionMap, Error, ErrorCode, ErrorEnvelope, ErrorReason, FieldValues, FileInfo, FileLink, InlineFileInfo, Key, KeyInput, ListingAccess, ManifestAccess, ManifestNameList, Range, RangeAll, RangeBounds, RangePrefix, ReadByKey, ReadByRange, ReadItem, ReadKeyList, ReadKeysPage, ReadRecordsPage, ReadReply, ReadRequest, ReadResult, ReadWithoutKey, Record, SchemaName, WriteCreate, WriteDelete, WriteItem, WriteReplace, WriteRequest, WritePending, WriteResult, } from './appApi.generated.js';
+export { APP_API_CHANGES_KEPT, APP_API_CHANGES_PAGE_CAP, APP_API_CHANGES_PAGE_DEFAULT, APP_API_ERROR_CODES, APP_API_ERROR_REASONS, APP_API_MANIFEST_ACCESS_ENTRIES, APP_API_MAX_BODY_BYTES, APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT, APP_API_READS_PER_REQUEST, } from './appApi.generated.js';
+export { LASTDB_API_ROUTES } from './databases.js';
+export type { CreateDatabaseRequest, DatabasePermissions, DatabaseSpec, ListedDatabase, PublishAttempt, PublishOutcome, ReceivedPublish, } from './databases.js';
+export { LASTDB_MIN_SUPPORTED_API_VERSION, LASTDB_SDK_API_VERSION, } from './apiVersion.generated.js';
+export { REQUEST_ID_HEADER, udsTransport, } from './transport.js';
+export type { BinaryResponse, RawResponse, Transport, TransportOptions, TransportSendOptions, } from './transport.js';
+export type { AutoIdentityResult, LoadedSchema, SchemaDescriptor, } from './schemaOps.js';
+export type { ConnectOptions, JsonValue, NodeVersion, WriteStatus, } from './types.js';
+export { AuthenticationRequiredError, CasConflictError, classifyPermissionReason, LastDbError, NodeTooOldError, nodeTooOldMessage, PermissionDeniedError, RequestRejectedError, TransportError, UnexpectedResponseError, } from './errors.js';
+export type { AuthenticationRequiredReason, CasConflictDetail, NodeTooOldDetail, NodeTooOldReason, PermissionCategory, TransportErrorKind, } from './errors.js';
 //# sourceMappingURL=index.d.ts.map

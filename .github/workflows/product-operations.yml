@@ -1,0 +1,89 @@
+name: Situations product operations
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: situations-product-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+  operations:
+    name: Actual CLI on a LastDB nightly
+    # LastDB releases only the Apple silicon nightly.
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.10'
+      - name: Fetch and verify the latest lastdb nightly
+        id: lastdb
+        uses: EdgeVector/.github/lastdb-node@52abc7a93c834d25217ee1b36479fa9a74ec280b
+        with:
+          start: "false"
+      # The lastdb Node helper (scripts/benchmarks) at the nightly source, so the helper and daemon match.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: EdgeVector/lastdb
+          ref: ${{ steps.lastdb.outputs.revision }}
+          path: lastdb
+          persist-credentials: false
+      - name: Require the actual source revisions
+        env:
+          NIGHTLY_OID: ${{ steps.lastdb.outputs.revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git -C lastdb rev-parse HEAD)" = "$NIGHTLY_OID"
+          # Registry declarations use the canonical public HTTPS clone URL.
+          git -C candidate remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+      - name: Install app dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          # Bound each attempt (macOS has no `timeout`) and try again.
+          for attempt in 1 2 3; do
+            perl -e 'alarm 120; exec @ARGV' bun install --frozen-lockfile && break
+            test "$attempt" -lt 3 || exit 1
+          done
+      - name: Run the CLI against a fresh node
+        env:
+          LASTDBD: ${{ steps.lastdb.outputs.lastdbd }}
+          NIGHTLY_OID: ${{ steps.lastdb.outputs.revision }}
+          NIGHTLY_VERSION: ${{ steps.lastdb.outputs.version }}
+        run: |
+          python3 candidate/scripts/product-operations.py \
+            --candidate "$GITHUB_WORKSPACE/candidate" --candidate-revision "$CANDIDATE_SHA" \
+            --daemon "$LASTDBD" --daemon-revision "$NIGHTLY_OID" --daemon-version "$NIGHTLY_VERSION" \
+            --lastdb-source "$GITHUB_WORKSPACE/lastdb" \
+            --output "$RUNNER_TEMP/situations-results"
+      - name: Retain the run output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: situations-operations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/situations-results/
+          if-no-files-found: warn
+          retention-days: 14
+  benchmark-complete:
+    if: ${{ always() }}
+    needs: [operations]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the product operations
+        env:
+          RESULT: ${{ needs.operations.result }}
+        run: test "$RESULT" = success

@@ -1,7 +1,7 @@
 {
   "name": "situations",
-  "version": "0.2.0",
-  "description": "Situations app over LastDB: active operational posture, phases, agent preflight policy, and non-blocking agent-impact notices.",
+  "version": "0.3.0",
+  "description": "Situations app over LastDB: one short page per project with a headline of current P0s, P1s and notes, and per-area detail for agents.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,11 +14,11 @@
     "situations": "bun src/cli.ts",
     "fsituations": "bun src/cli.ts",
     "install-shim": "sh scripts/install-shim.sh",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "manifest": "bun scripts/manifest.ts"
   },
   "dependencies": {
-    "@lastdb/app-sdk": "0.26.0",
-    "@sentry/node": "^10.65.0"
+    "@lastdb/app-sdk": "0.26.0"
   },
   "lastdb": {
     "minApiVersion": 51

@@ -1,1026 +1,372 @@
 #!/usr/bin/env bun
-import { canonicalSchema } from "./canonical-vocabulary.ts";
-import { APP_SCHEMAS } from "./schema-layout.ts";
-
+/**
+ * situations: one short page per project that says what is going on right now.
+ *
+ * A headline (every P0 and P1, plus notes tagged `all`) that every agent reads
+ * at session start, and areas that an agent reads only when it works in a repo
+ * mapped to that area. Items expire from the headline on their review date.
+ */
 import { parseArgs } from "node:util";
-import { existsSync, realpathSync, readFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import pkg from "../package.json" with { type: "json" };
-import { FsituationsError } from "./client.ts";
+import { FsituationsError, newNodeClient, type NodeClient } from "./client.ts";
 import { RecordConflict } from "./native-records.ts";
-import { type Config } from "./config.ts";
-import { loadCtx } from "./context.ts";
 import {
-  parseFieldProjection,
-  printFieldProjection,
-  type FieldProjectionSource,
-} from "./field-projection.ts";
-import {
-  listActiveSituationsIndexed,
-  listSituations,
-  normalizeSituation,
-  preflight,
-  rejectConflictingActionLists,
-  rejectGlobalFleetScope,
-  rejectMalformedListFields,
-  rejectProseOnlyPolicy,
-  requireSituation,
-  upsertSituation,
-  type Situation,
-  type SituationInput,
-} from "./record.ts";
-import {
-  filterNotices,
-  hasNoticeSchema,
-  listNoticesIndexed,
-  normalizeNotice,
-  renderNotice,
-  renderNoticesList,
-  requireNotice,
-  upsertNotice,
-  type NoticeInput,
-} from "./notice.ts";
-import { publishPostureStatus } from "./publish-status.ts";
-import { runDoctor } from "./doctor.ts";
+  LEVELS,
+  createItem,
+  deleteItem,
+  readPageOf,
+  replaceItem,
+  writeRepoAreas,
+  type Item,
+  type Level,
+  type Page,
+} from "./store.ts";
 
-type CaptureSentryException = (error: unknown, tags?: Record<string, string>) => Promise<void>;
+const HEADLINE_LIMIT = 10;
+const DEFAULT_REVIEW_DAYS: Record<Level, number> = { p0: 7, p1: 7, note: 30 };
+const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
+const AREA = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_TITLE = 200;
+const MAX_DETAIL = 4000;
+const MAX_OWNER = 100;
 
-// The default `situations notices` list shows the newest this many.
-const DEFAULT_NOTICE_LIMIT = 50;
-
-export const TOP_HELP = `situations — current operational posture + agent-impact notices over LastDB
+const USAGE = `situations ${pkg.version}: what agents should know right now
 
 Usage:
-  situations <command> [options]
-
-Commands:
-  schema               print the exact definitions for the seven app record types
-  doctor               check the index layout: schemas and unreadable entries (read only)
-  put <json-file|- >   create/update a situation from JSON
-  list                 list active/current situations (--all, --json, --field)
-  show <slug>          show one situation (--json, --field)
-  preflight            check whether an action is blocked (--action plus scope)
-  notice               post a non-blocking agent-impact FYI notice
-  notices              list recent notices (never blocks preflight)
-  publish-status       write slim posture+notices snapshot to LastDB (--json)
-  which                print registry install path information
-  version              print version
-  help                 print this help
-
-Common flags:
-  --json               machine-readable output
-  --field <a,b,c>      project fields as plain tab-separated text — one row per
-                       record, missing field → empty. Use this instead of
-                       piping --json into python/node to pull one field.
-
-Notices are non-blocking: upgrades/restarts that other agents should treat as
-context, not policy. Situation preflight is unchanged.
-
-Examples:
-  situations schema
-  situations put <json-file>
-  situations list --field slug,status,severity
-  situations notice --title "LastDB upgraded to 0.22.8" --kind upgrade --system lastdbd
-  situations notices --since 30m
-  situations preflight --action enable-ci --repo EdgeVector/lastdb
-
-Compatibility: the fsituations command remains an alias.`;
-
-export function usageFor(command: string): string {
-  switch (command) {
-    case "put":
-      return `situations put <json-file|-> [--allow-global-scope] [--allow-prose-only-policy]
-
-Creates or updates one situation. The JSON keys mirror the Situation record:
-slug, title, status, severity, scope_repos, phases, blocked_actions, etc.
-
-Scope rules (Tom 2026-07-14 — global fleet kill switch ban):
-  - Do NOT set scope_routines / scope_automations to bare "*" for active
-    situations. That skip-fences the entire routines fleet (pickup, dogfood,
-    probes) and freezes shipping for unrelated incidents.
-  - Prefer empty scope + blocked_actions (action preflight), or narrow globs
-    (*dmg*, *cloud-sync*). See README "scope_routines is not a panic button".
-  - --allow-global-scope: override only when the issue is truly fleet-wide
-    (and after Discord needs-human). Default put REJECTS bare "*".
-
-Prose is not policy (2026-09-25):
-  - preflight reads blocked_actions / requires_human_clearance, and only for a
-    Situation whose scope the caller reaches. A hold written only in
-    preflight_message answers OK to every unattended caller.
-  - So put REJECTS a record whose preflight_message forbids a high-cost action
-    (today: lastdb-safe-upgrade, lastdb-restart) that the fields do not declare.
-  - --allow-prose-only-policy: the text is advice, not a hold. An out-of-scope
-    preflight still prints it as an ADVISORY.`;
-    case "list":
-      return `situations list [--all] [--json] [--field <a,b,c>]
+  situations [brief] [--repo <owner/name>] [--area <name>]...
+      The headline: every P0 and P1, plus notes for area "all".
+      With --repo or --area, also the full detail of the items in those areas.
+  situations list                      every item, including ones past review
+  situations show <slug>
+  situations add <slug> --title <t> --level p0|p1|note --owner <name>
+                 [--area <name>]... [--detail <text>] [--review-by YYYY-MM-DD]
+  situations edit <slug> [--title] [--level] [--owner] [--area]... [--detail] [--review-by]
+  situations renew <slug> [--review-by YYYY-MM-DD | --days <n>]
+  situations close <slug>
+  situations areas                     the repo -> areas map
+  situations areas set <owner/name> [<area>...]   set a repo's areas (none = remove)
 
 Options:
-  --all                include resolved/expired situations, not just active
-  --json               print the full situations array as JSON
-  --field <a,b,c>      project fields as plain tab-separated text (one row per
-                       situation). Prefer this over \`--json | python -c ...\`.
-                       Common fields: slug, status, severity, title,
-                       current_phase, scope_repos (arrays join with ,).
+  --project <name>   the project (default: $SITUATIONS_PROJECT, else "default")
+  --json             machine-readable output
+  -h, --help
 
-Human-readable list also prints a one-line banner when recent notices exist.
+An item with no --area applies to "all". Review dates default to 7 days for
+P0 and P1, 30 days for notes. Closing an item deletes it.
+`;
 
-Examples:
-  situations list --field slug,status,severity
-  situations list --all --field slug,status`;
-    case "show":
-      return `situations show <slug> [--json] [--field <a,b,c>]
+type Opts = {
+  project?: string;
+  json?: boolean;
+  repo?: string;
+  area?: string[];
+  title?: string;
+  level?: string;
+  owner?: string;
+  detail?: string;
+  "review-by"?: string;
+  days?: string;
+  help?: boolean;
+  verbose?: boolean;
+};
 
-Options:
-  --json               print the full situation as JSON
-  --field <a,b,c>      project fields as plain tab-separated text (one row).
-                       Common fields: slug, status, severity, title,
-                       current_phase, scope_repos (arrays join with ,).
+function fail(code: string, message: string, hint?: string): never {
+  throw new FsituationsError({ code, message, hint });
+}
 
-Example:
-  situations show <slug> --field slug,current_phase`;
-    case "preflight":
-      return `situations preflight --action <action> [scope]
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
-Scope options:
-  --repo <owner/name>
-  --system <name>
-  --routine <name>
-  --automation <name>
-  --file <json-file>  check one JSON situation file instead of LastDB
-  --json               print the full preflight result as JSON (blocks and
-                       advisories)
-  --field <a,b,c>     project the blocking situations as plain tab-separated
-                      text (one row per block; nothing when allowed). Fields
-                      include the situation fields plus reason, action, message.
-                      Prefer this over \`--json | python -c ...\`.
+function addDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
-Examples:
-  situations preflight --action enable-ci --repo EdgeVector/lastdb --field slug,reason
-  situations preflight --action enable-ci --repo EdgeVector/lastdb --json`;
-    case "notice":
-      return `situations notice — post a non-blocking agent-impact FYI
+function checkDate(value: string): string {
+  if (!DATE.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
+    fail("bad_date", `"${value}" is not a YYYY-MM-DD date.`);
+  }
+  return value;
+}
 
-Subcommands / forms:
-  situations notice put <json-file|->
-  situations notice show <slug> [--json] [--field ...]
-  situations notice --title "..." --kind upgrade --system lastdbd [flags]
+function checkSlug(value: string | undefined): string {
+  if (!value || !SLUG.test(value)) fail("bad_slug", "A slug is 1-80 lowercase letters, digits or dashes, starting with a letter or digit.");
+  return value;
+}
 
-Flags (create form):
-  --title <text>           required one-line headline
-  --kind <k>               upgrade|restart|deploy|config|cutover|other (default other)
-  --summary <text>         what happened / expected fallout
-  --system <name>          repeatable; scope_systems
-  --app <name>             repeatable; scope_apps
-  --actor <id>             skill:… / agent:… / human
-  --related-situation <s>  optional Situation slug
-  --severity-hint <h>      info|warn (default info)
-  --slug <slug>            optional; auto-generated if omitted
-  --at <rfc3339>           event time (default now)
-  --expires-at <rfc3339>   expiry (default at+24h)
-  --expires-hours <n>      alternate TTL from --at
-  --json
+function checkAreas(values: string[] | undefined): string[] {
+  const areas = [...new Set((values ?? []).flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean))];
+  for (const area of areas) {
+    if (area !== "all" && !AREA.test(area)) fail("bad_area", `"${area}" is not an area name (lowercase letters, digits, dashes).`);
+  }
+  return areas.length ? areas.sort() : ["all"];
+}
 
-Notices never affect preflight. Use them so other agents can attribute flapping.
+function checkLevel(value: string | undefined): Level {
+  const level = (value ?? "").toLowerCase();
+  if (!(LEVELS as readonly string[]).includes(level)) fail("bad_level", "--level is p0, p1 or note.");
+  return level as Level;
+}
 
-Examples:
-  situations notice --title "LastDB upgraded to 0.22.8" --kind upgrade \\
-    --system lastdbd --system primary-brain --actor skill:lastdb-safe-upgrade \\
-    --summary "brew 0.22.7 → 0.22.8; brief socket blips expected ~10–15m"
-  situations notice put examples/lastdb-upgrade-notice.json`;
-    case "notices":
-      return `situations notices — list recent non-blocking notices
+function checkText(name: string, value: string | undefined, max: number, required: boolean): string {
+  const v = (value ?? "").trim();
+  if (required && !v) fail("missing", `--${name} is required.`);
+  if (v.length > max) fail("too_long", `--${name} is longer than ${max} characters.`);
+  return v;
+}
 
-Options:
-  --since <dur>        only events with at >= now-dur (e.g. 30m, 2h, 1d)
-  --system <name>      filter scope_systems
-  --app <name>         filter scope_apps
-  --kind <k>           filter kind
-  --all                include expired
-  --json
-  --field <a,b,c>      TSV projection (common: slug,at,kind,title,scope_systems)
+function project(opts: Opts): string {
+  const name = opts.project ?? process.env.SITUATIONS_PROJECT ?? "default";
+  if (!name || name.length > 100 || /[\u0000-\u001f]/.test(name)) fail("bad_project", "The project name is 1-100 printable characters.");
+  return name;
+}
 
-The default list (no --all, no --since) shows the 50 newest non-expired notices
-and ends with "N more notices; use --all or --since" (on stderr for --json and
---field). --all and --since are not capped.
+const RANK: Record<Level, number> = { p0: 0, p1: 1, note: 2 };
+const byRank = (a: Item, b: Item) => RANK[a.level] - RANK[b.level] || a.slug.localeCompare(b.slug);
+const isCurrent = (item: Item, day: string) => item.review_by >= day;
+const LABEL: Record<Level, string> = { p0: "P0", p1: "P1", note: "Note" };
 
-Examples:
-  situations notices
-  situations notices --since 30m --system lastdbd
-  situations notices --field slug,at,kind,title`;
-    case "schema":
-      return `situations schema [--type situation|notice|index_entry|notice_history|all] [--json]
+function headlineLine(item: Item): string {
+  return `${LABEL[item.level].padEnd(5)} ${item.title}  [${item.areas.join(", ")}] ${item.owner}  (${item.slug})`;
+}
 
-Print the schema payload(s) for publishing/loading. Default is all.`;
-    case "doctor":
-      return `situations doctor [--json]
+function itemBlock(item: Item, day: string): string {
+  const past = isCurrent(item, day) ? "" : "  PAST REVIEW";
+  const lines = [`${item.slug} · ${LABEL[item.level]} · ${item.owner} · areas ${item.areas.join(", ")} · review by ${item.review_by}${past}`,
+    `  ${item.title}`];
+  if (item.detail) lines.push(...item.detail.split("\n").map((line) => `  ${line}`));
+  return lines.join("\n");
+}
 
-Read-only checks of the index layout. Exits 1 when a check fails.
-  - each gate partition (active_situations, situation_history_days,
-    notice_history_days): can every entry be read? A read of a schema the
-    node lacks fails and names it; install the app with
-    \`lastdb app install situations\`.`;
-    case "publish-status":
-      return `situations publish-status [--json] [--dry-run] [--since <dur>] [--notice-limit <n>]
+function brief(page: Page, opts: Opts, day: string) {
+  const current = page.items.filter((item) => isCurrent(item, day)).sort(byRank);
+  const pastReview = page.items.filter((item) => !isCurrent(item, day)).sort(byRank);
+  const headline = current.filter((item) => item.level !== "note" || item.areas.includes("all"));
+  const shown = headline.slice(0, HEADLINE_LIMIT);
 
-Write a privacy-safe admin snapshot to the app's LastDB socket:
-  - situations/SituationAdminSnapshot key posture-latest, and posture-latest/page-0001
-    and up when the lists need more than one page (each record stays under 64 KiB)
-  - situations/SituationAdminPosture per active/monitoring situation
-  - situations/SituationAdminNotice per recent notice (default --since 24h)
+  // Areas asked for: each --area, plus the areas mapped to --repo.
+  const areas = new Set<string>(opts.area?.length ? checkAreas(opts.area) : []);
+  let unmappedRepo = false;
+  if (opts.repo) {
+    if (!REPO.test(opts.repo)) fail("bad_repo", "--repo is owner/name.");
+    const mapped = page.repoAreas[opts.repo];
+    if (mapped) for (const area of mapped) areas.add(area);
+    else unmappedRepo = true;
+  }
+  // Full detail for every current item in those areas, and for items that apply to all areas.
+  const areaItems = areas.size
+    ? current.filter((item) => areas.has("all") || item.areas.includes("all") || item.areas.some((area) => areas.has(area)))
+    : [];
 
-Fields are intentionally slim (posture: slug/severity/status/summary/blocked_actions;
-notices: kind/at/title/summary/systems). Full phases_json and preflight bodies are
-never published.
+  return {
+    project: page.project,
+    date: day,
+    headline: shown,
+    over_limit: Math.max(0, headline.length - HEADLINE_LIMIT),
+    past_review: pastReview.map((item) => ({ slug: item.slug, owner: item.owner, review_by: item.review_by })),
+    areas: [...areas].sort(),
+    unmapped_repo: unmappedRepo ? opts.repo : null,
+    area_items: areaItems,
+  };
+}
 
-Examples:
-  situations publish-status --json
-  situations publish-status --since 2h --notice-limit 20
-  situations publish-status --dry-run --json`;
-    case "which":
-      return `situations which [--json] [--check]
+function printBrief(view: ReturnType<typeof brief>, day: string) {
+  const out: string[] = [`${view.project} · situation on ${view.date}`];
+  const p0 = view.headline.filter((item) => item.level === "p0");
+  if (!p0.length) out.push(`${"P0".padEnd(5)} none`);
+  for (const item of view.headline) out.push(headlineLine(item));
+  if (view.over_limit) {
+    out.push(`+${view.over_limit} more over the ${HEADLINE_LIMIT}-line limit. Close or merge items: \`situations list\`.`);
+  }
+  if (view.past_review.length) {
+    out.push(`${view.past_review.length} item(s) past review; owners should renew or close them: ${view.past_review.map((p) => `${p.slug} (${p.owner})`).join(", ")}`);
+  }
+  if (view.unmapped_repo) out.push(`No areas are set for ${view.unmapped_repo}. Set them with \`situations areas set ${view.unmapped_repo} <area>...\`.`);
+  if (view.areas.length) {
+    out.push("", `== ${view.areas.join(", ")} ==`);
+    if (!view.area_items.length) out.push("nothing current in these areas");
+    for (const item of view.area_items) out.push(itemBlock(item, day));
+  }
+  console.log(out.join("\n"));
+}
 
-Print the executable path and checkout root for the current situations install.
---check exits nonzero when the executable does not resolve under ~/.local/share/lastdb-apps/situations.`;
-    case "version":
-      return `situations version
-
-Print the package version.`;
-    case "help":
-      return `situations help [command]
-
-Print top-level help, or command-specific help when a command is provided.`;
-    default:
-      return TOP_HELP;
+async function withConflictMessage<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof RecordConflict) fail("conflict", "Someone changed this item at the same time. Read it again and retry.");
+    throw error;
   }
 }
 
-async function main(argv: string[]): Promise<number> {
-  const [command = "help", ...rest] = argv;
-  if (command === "help") {
-    console.log(
-      rest[0] ? usageFor(rest[0] === "--help" || rest[0] === "-h" ? "help" : rest[0]) : TOP_HELP,
-    );
+function requireItem(page: Page, slug: string) {
+  const row = page.rows.get(slug);
+  const item = page.items.find((candidate) => candidate.slug === slug);
+  if (!row || !item) fail("not_found", `No item "${slug}" in project "${page.project}".`);
+  return { row, item };
+}
+
+function emit(opts: Opts, value: unknown, textOut: () => void) {
+  if (opts.json) console.log(JSON.stringify(value, null, 2));
+  else textOut();
+}
+
+async function run(argv: string[]): Promise<number> {
+  const parsed = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      project: { type: "string" },
+      json: { type: "boolean" },
+      repo: { type: "string" },
+      area: { type: "string", multiple: true },
+      title: { type: "string" },
+      level: { type: "string" },
+      owner: { type: "string" },
+      detail: { type: "string" },
+      "review-by": { type: "string" },
+      days: { type: "string" },
+      help: { type: "boolean", short: "h" },
+      verbose: { type: "boolean", short: "v" },
+    },
+  });
+  const opts = parsed.values as Opts;
+  const [command = "brief", ...rest] = parsed.positionals;
+  if (opts.help || command === "help") {
+    console.log(USAGE);
     return 0;
   }
-  if (command === "--help" || command === "-h") {
-    console.log(TOP_HELP);
-    return 0;
-  }
-  if (command === "version" || command === "--version" || command === "-V") {
-    if (rest.includes("--help") || rest.includes("-h")) {
-      console.log(usageFor("version"));
-      return 0;
-    }
+  if (command === "version" || command === "--version") {
     console.log(pkg.version);
     return 0;
   }
 
+  const known = ["brief", "list", "show", "add", "edit", "renew", "close", "areas"];
+  if (!known.includes(command)) fail("usage", `Unknown command "${command}".`, "Run `situations --help`.");
+
+  const node: NodeClient = newNodeClient({ verbose: opts.verbose ? (msg) => console.error(msg) : undefined });
+  const name = project(opts);
+  const day = today();
+  const now = new Date().toISOString();
+  const page = await readPageOf(node, name);
+
   switch (command) {
-    case "schema":
-      return schemaCmd(rest);
-    case "doctor":
-      return await doctorCmd(rest);
-    case "put":
-      return await putCmd(rest);
-    case "list":
-      return await listCmd(rest);
-    case "show":
-      return await showCmd(rest);
-    case "preflight":
-      return await preflightCmd(rest);
-    case "notice":
-      return await noticeCmd(rest);
-    case "notices":
-      return await noticesCmd(rest);
-    case "publish-status":
-      return await publishStatusCmd(rest);
-    case "which":
-      return whichCmd(rest);
-    default:
-      throw new FsituationsError({
-        code: "unknown_command",
-        message: `Unknown command "${command}".`,
-        hint: "Run `situations help`.",
-      });
-  }
-}
-
-function whichCmd(rest: string[]): number {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      check: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("which"));
-    return 0;
-  }
-
-  const importMetaPath = fileURLToPath(import.meta.url);
-  const isSourceFile = !importMetaPath.includes("/$bunfs/") && existsSync(importMetaPath);
-  const executablePath = isSourceFile
-    ? executableRealpath(process.argv[1], Bun.env._, importMetaPath)
-    : realpathOrSelf(process.execPath);
-  const sourcePath = isSourceFile ? realpathOrSelf(importMetaPath) : executablePath;
-  const checkoutRoot = artifactOrSourceRoot(sourcePath);
-  const expectedRootRaw = resolve(Bun.env.LASTDB_APPS_ROOT ?? resolve(Bun.env.HOME ?? "", ".local/share/lastdb-apps"), "situations");
-  const expectedRoot = existsSync(expectedRootRaw) ? realpathOrSelf(expectedRootRaw) : expectedRootRaw;
-  const inRegistry = checkoutRoot === expectedRoot || checkoutRoot.startsWith(`${expectedRoot}/`);
-  const result = {
-    app: "situations",
-    command: commandName(isSourceFile ? process.argv[1] ?? "situations" : executablePath),
-    executable_path: executablePath,
-    source_path: sourcePath,
-    checkout_root: checkoutRoot,
-    expected_registry: expectedRoot,
-    in_registry: inRegistry,
-  };
-
-  if (parsed.values.json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    console.log(`source_path=${sourcePath}`);
-    console.log(`checkout_root=${checkoutRoot}`);
-    console.log(`expected_registry=${expectedRoot}`);
-    console.log(`in_registry=${inRegistry}`);
-  }
-
-  return parsed.values.check && !inRegistry ? 1 : 0;
-}
-
-function artifactOrSourceRoot(sourcePath: string): string {
-  if (sourcePath.endsWith("/src/cli.ts")) return resolve(dirname(sourcePath), "..");
-  if (dirname(sourcePath).endsWith("/dist")) return resolve(dirname(sourcePath), "..");
-  return dirname(sourcePath);
-}
-
-function realpathOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-function executableRealpath(...candidates: Array<string | undefined>): string {
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const path = candidate.startsWith("/") ? candidate : resolve(process.cwd(), candidate);
-    if (existsSync(path)) return realpathOrSelf(path);
-  }
-  return candidates.find((candidate): candidate is string => Boolean(candidate)) ?? "";
-}
-
-function commandName(path: string): string {
-  const name = basename(path);
-  return name === "cli.ts" ? "situations" : name;
-}
-
-async function initCliSentry(): Promise<CaptureSentryException> {
-  if (!process.env.OBS_SENTRY_DSN?.trim()) {
-    return async () => {};
-  }
-  const sentry = await import("./observability/sentry.ts");
-  await sentry.initSentry({
-    service: "situations-cli",
-    env: {
-      ...process.env,
-      OBS_SENTRY_RELEASE: process.env.OBS_SENTRY_RELEASE ?? `situations@${pkg.version}`,
-    },
-  });
-  return sentry.captureSentryException;
-}
-
-function schemaCmd(rest: string[]): number {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      type: { type: "string", default: "all" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("schema"));
-    return 0;
-  }
-  const type = (parsed.values.type ?? "all").toLowerCase().replaceAll("-","_");
-  const selected=APP_SCHEMAS.filter((entry)=>type==="all"||entry.key===type);
-  if (!selected.length) {
-    throw new FsituationsError({
-      code: "invalid_type",
-      message: `Unknown --type "${type}".`,
-      hint: `Use ${APP_SCHEMAS.map(({key})=>key).join(", ")}, or all.`,
-    });
-  }
-  const definitions=selected.map(({key,definition})=>[key,{schema:canonicalSchema(definition),mutation_mappers:{}}] as const);
-  console.log(JSON.stringify(type==="all"?Object.fromEntries(definitions):definitions[0]![1], null, 2));
-  return 0;
-}
-
-async function doctorCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("doctor"));
-    return 0;
-  }
-  const { cfg, node } = loadCtx();
-  const checks = await runDoctor(node, cfg);
-  if (parsed.values.json) {
-    console.log(JSON.stringify(checks, null, 2));
-  } else {
-    for (const check of checks) {
-      console.log(`${check.status.toUpperCase().padEnd(4)} ${check.name}: ${check.detail}`);
+    case "brief": {
+      const view = brief(page, opts, day);
+      emit(opts, view, () => printBrief(view, day));
+      return 0;
     }
-  }
-  return checks.some((check) => check.status === "fail") ? 1 : 0;
-}
-
-async function putCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      "allow-global-scope": { type: "boolean", default: false },
-      "allow-prose-only-policy": { type: "boolean", default: false },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("put"));
-    return 0;
-  }
-  const file = parsed.positionals[0];
-  if (!file) {
-    throw new FsituationsError({
-      code: "missing_input",
-      message: "Missing JSON file path.",
-      hint: "Use `situations put <file>` or `situations put -` for stdin.",
-    });
-  }
-  const body = file === "-" ? await new Response(Bun.stdin.stream()).text() : readFileSync(file, "utf8");
-  const input = JSON.parse(body) as SituationInput;
-  rejectMalformedListFields(input as unknown as Record<string, unknown>);
-  rejectGlobalFleetScope(input, { allowGlobal: Boolean(parsed.values["allow-global-scope"]) });
-  rejectConflictingActionLists(input);
-  rejectProseOnlyPolicy(input as unknown as Record<string, unknown>, {
-    allowProseOnly: Boolean(parsed.values["allow-prose-only-policy"]),
-  });
-  const { cfg, node } = loadCtx();
-  const result = await upsertSituation(node, cfg, input, {
-    allowProseOnly: Boolean(parsed.values["allow-prose-only-policy"]),
-  });
-  if (parsed.values.json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    console.log(`${result.action} ${result.situation.slug}`);
-  }
-  return 0;
-}
-
-async function listCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      all: { type: "boolean", default: false },
-      field: { type: "string", multiple: true },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("list"));
-    return 0;
-  }
-  const fields = parseFieldProjection(parsed.values.field);
-  const { cfg, node } = loadCtx();
-  // `--all` drains keyed day-bucket history; the default path point-reads the
-  // active-situations index.
-  const visible = parsed.values.all
-    ? await listSituations(node, cfg)
-    : await listActiveSituationsIndexed(node, cfg);
-  if (fields.length > 0) {
-    printFieldProjection(visible as unknown as FieldProjectionSource[], fields, (line) =>
-      console.log(line),
-    );
-  } else if (parsed.values.json) {
-    console.log(JSON.stringify(visible, null, 2));
-  } else {
-    const banner = await recentNoticesBanner(node, cfg);
-    if (banner) console.log(banner);
-    console.log(renderList(visible));
-  }
-  return 0;
-}
-
-async function recentNoticesBanner(
-  node: ReturnType<typeof loadCtx>["node"],
-  cfg: Config,
-): Promise<string | null> {
-  if (!hasNoticeSchema(cfg)) return null;
-  try {
-    const notices = filterNotices(await listNoticesIndexed(node, cfg, { since: "2h" }), { since: "2h" });
-    if (notices.length === 0) return null;
-    return `${notices.length} notice(s) in last 2h — run: situations notices --since 2h`;
-  } catch {
-    return null;
-  }
-}
-
-async function showCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      field: { type: "string", multiple: true },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("show"));
-    return 0;
-  }
-  const fields = parseFieldProjection(parsed.values.field);
-  const slug = parsed.positionals[0];
-  if (!slug) throw new FsituationsError({ code: "missing_slug", message: "Missing situation slug." });
-  const { cfg, node } = loadCtx();
-  const situation = await requireSituation(node, cfg, slug);
-  if (fields.length > 0) {
-    printFieldProjection([situation as unknown as FieldProjectionSource], fields, (line) =>
-      console.log(line),
-    );
-  } else {
-    console.log(parsed.values.json ? JSON.stringify(situation, null, 2) : renderSituation(situation));
-  }
-  return 0;
-}
-
-async function preflightCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      action: { type: "string" },
-      repo: { type: "string" },
-      system: { type: "string" },
-      routine: { type: "string" },
-      automation: { type: "string" },
-      file: { type: "string" },
-      json: { type: "boolean", default: false },
-      field: { type: "string", multiple: true },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("preflight"));
-    return 0;
-  }
-  const fields = parseFieldProjection(parsed.values.field);
-  const action = parsed.values.action;
-  if (!action) {
-    throw new FsituationsError({
-      code: "missing_action",
-      message: "Missing --action.",
-      hint: "Example: situations preflight --action enable-ci --repo EdgeVector/lastdb",
-    });
-  }
-  // Fail closed: preflight gates the fleet. A read or match that throws must
-  // not look like "no verdict" to a caller that only checks for exit 3.
-  let result: ReturnType<typeof preflight>;
-  try {
-    const situations = parsed.values.file
-      ? [loadSituationFile(parsed.values.file)]
-      : await listSituationsFromConfig();
-    result = preflight(situations, {
-      action,
-      repo: parsed.values.repo,
-      system: parsed.values.system,
-      routine: parsed.values.routine,
-      automation: parsed.values.automation,
-    });
-  } catch (err) {
-    // The hint carries the repair (for a dangling entry, the exact `put` that removes it).
-    const hint = err instanceof FsituationsError && err.hint ? ` ${err.hint}` : "";
-    const message = `${err instanceof Error ? err.message : String(err)}${hint}`;
-    if (parsed.values.json) {
-      console.log(
-        JSON.stringify(
-          {
-            ok: false,
-            checked: {
-              action,
-              repo: parsed.values.repo,
-              system: parsed.values.system,
-              routine: parsed.values.routine,
-              automation: parsed.values.automation,
-            },
-            blocks: [],
-            error: { reason: "preflight_error", message },
-          },
-          null,
-          2,
-        ),
-      );
-    } else {
-      console.log(`BLOCKED: preflight error for ${action}: ${message}`);
-    }
-    console.error(`situations: preflight error (fail closed, exit 3): ${message}`);
-    return 3;
-  }
-  if (fields.length > 0) {
-    const rows: FieldProjectionSource[] = result.blocks.map((block) => ({
-      ...(block.situation as unknown as FieldProjectionSource),
-      reason: block.reason,
-      action: block.action,
-      message: block.message,
-    }));
-    printFieldProjection(rows, fields, (line) => console.log(line));
-  } else if (parsed.values.json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    console.log(renderPreflight(result));
-  }
-  return result.ok ? 0 : 3;
-}
-
-async function noticeCmd(rest: string[]): Promise<number> {
-  const sub = rest[0];
-  if (sub === "help" || sub === "--help" || sub === "-h") {
-    console.log(usageFor("notice"));
-    return 0;
-  }
-  if (sub === "put") return await noticePutCmd(rest.slice(1));
-  if (sub === "show") return await noticeShowCmd(rest.slice(1));
-
-  // Create form with flags.
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      title: { type: "string" },
-      kind: { type: "string" },
-      summary: { type: "string" },
-      system: { type: "string", multiple: true },
-      app: { type: "string", multiple: true },
-      actor: { type: "string" },
-      "related-situation": { type: "string" },
-      "severity-hint": { type: "string" },
-      slug: { type: "string" },
-      at: { type: "string" },
-      "expires-at": { type: "string" },
-      "expires-hours": { type: "string" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("notice"));
-    return 0;
-  }
-  if (!parsed.values.title) {
-    throw new FsituationsError({
-      code: "missing_title",
-      message: "Missing --title (or use `situations notice put <file>`).",
-      hint: 'Example: situations notice --title "LastDB upgraded" --kind upgrade --system lastdbd',
-    });
-  }
-
-  const { cfg, node } = loadCtx();
-  requireNoticeSchema(cfg);
-
-  let expires_at = parsed.values["expires-at"];
-  if (!expires_at && parsed.values["expires-hours"]) {
-    const hours = Number(parsed.values["expires-hours"]);
-    if (!Number.isFinite(hours) || hours <= 0) {
-      throw new FsituationsError({
-        code: "invalid_expires_hours",
-        message: `--expires-hours must be a positive number (got "${parsed.values["expires-hours"]}").`,
+    case "list": {
+      const items = [...page.items].sort(byRank);
+      emit(opts, items, () => {
+        if (!items.length) console.log(`No items in project "${name}".`);
+        for (const item of items) console.log(itemBlock(item, day));
       });
+      return 0;
     }
-    const atMs = parsed.values.at ? Date.parse(parsed.values.at) : Date.now();
-    const base = Number.isFinite(atMs) ? atMs : Date.now();
-    expires_at = new Date(base + hours * 3_600_000).toISOString();
-  }
-
-  const input: NoticeInput = {
-    slug: parsed.values.slug,
-    title: parsed.values.title,
-    kind: parsed.values.kind as NoticeInput["kind"],
-    summary: parsed.values.summary,
-    scope_systems: parsed.values.system,
-    scope_apps: parsed.values.app,
-    actor: parsed.values.actor,
-    related_situation: parsed.values["related-situation"],
-    severity_hint: parsed.values["severity-hint"] as NoticeInput["severity_hint"],
-    at: parsed.values.at,
-    expires_at,
-  };
-
-  const result = await upsertNotice(node, cfg, input);
-  if (parsed.values.json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    console.log(`${result.action} notice ${result.notice.slug}`);
-  }
-  return 0;
-}
-
-async function noticePutCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("notice"));
-    return 0;
-  }
-  const file = parsed.positionals[0];
-  if (!file) {
-    throw new FsituationsError({
-      code: "missing_input",
-      message: "Missing JSON file path.",
-      hint: "Use `situations notice put <file>` or `situations notice put -` for stdin.",
-    });
-  }
-  const body = file === "-" ? await new Response(Bun.stdin.stream()).text() : readFileSync(file, "utf8");
-  const raw = JSON.parse(body) as NoticeInput;
-  const { cfg, node } = loadCtx();
-  requireNoticeSchema(cfg);
-  // Validate early so bad JSON fails before network.
-  normalizeNotice(raw);
-  const result = await upsertNotice(node, cfg, raw);
-  if (parsed.values.json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    console.log(`${result.action} notice ${result.notice.slug}`);
-  }
-  return 0;
-}
-
-async function noticeShowCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      field: { type: "string", multiple: true },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("notice"));
-    return 0;
-  }
-  const slug = parsed.positionals[0];
-  if (!slug) {
-    throw new FsituationsError({ code: "missing_slug", message: "Missing notice slug." });
-  }
-  const fields = parseFieldProjection(parsed.values.field);
-  const { cfg, node } = loadCtx();
-  requireNoticeSchema(cfg);
-  const notice = await requireNotice(node, cfg, slug);
-  if (fields.length > 0) {
-    printFieldProjection([notice as unknown as FieldProjectionSource], fields, (line) =>
-      console.log(line),
-    );
-  } else {
-    console.log(parsed.values.json ? JSON.stringify(notice, null, 2) : renderNotice(notice));
-  }
-  return 0;
-}
-
-async function noticesCmd(rest: string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean", default: false },
-      all: { type: "boolean", default: false },
-      since: { type: "string" },
-      system: { type: "string" },
-      app: { type: "string" },
-      kind: { type: "string" },
-      field: { type: "string", multiple: true },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (parsed.values.help) {
-    console.log(usageFor("notices"));
-    return 0;
-  }
-  const fields = parseFieldProjection(parsed.values.field);
-  const { cfg, node } = loadCtx();
-  requireNoticeSchema(cfg);
-  const all = await listNoticesIndexed(node, cfg, {
-    all: parsed.values.all,
-    since: parsed.values.since,
-    system: parsed.values.system,
-    app: parsed.values.app,
-    kind: parsed.values.kind,
-  });
-  const visible = filterNotices(all, {
-    all: parsed.values.all,
-    since: parsed.values.since,
-    system: parsed.values.system,
-    app: parsed.values.app,
-    kind: parsed.values.kind,
-  });
-  // The default list (no --all, no --since) is capped: agents read it at session
-  // start, and a busy day has hundreds of notices. --all and --since are not.
-  const capped = !parsed.values.all && !parsed.values.since && visible.length > DEFAULT_NOTICE_LIMIT;
-  const shown = capped ? visible.slice(0, DEFAULT_NOTICE_LIMIT) : visible;
-  const footer = capped
-    ? `${visible.length - DEFAULT_NOTICE_LIMIT} more notices; use --all or --since`
-    : null;
-  if (fields.length > 0) {
-    printFieldProjection(shown as unknown as FieldProjectionSource[], fields, (line) =>
-      console.log(line),
-    );
-    if (footer) console.error(footer);
-  } else if (parsed.values.json) {
-    // stdout stays one JSON array; the footer goes to stderr.
-    console.log(JSON.stringify(shown, null, 2));
-    if (footer) console.error(footer);
-  } else {
-    console.log(renderNoticesList(shown));
-    if (footer) console.log(footer);
-  }
-  return 0;
-}
-
-function requireNoticeSchema(cfg: Config): void {
-  if (hasNoticeSchema(cfg)) return;
-  throw new FsituationsError({
-    code: "notice_schema_missing",
-    message: "No Notice schema name is known.",
-    hint: "Reinstall the app with `lastdb app install situations`.",
-  });
-}
-
-async function publishStatusCmd(rest: string[]): Promise<number> {
-  const { values } = parseArgs({
-    args: rest,
-    options: {
-      json: { type: "boolean" },
-      "dry-run": { type: "boolean" },
-      since: { type: "string" },
-      "notice-limit": { type: "string" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
-  if (values.help) {
-    console.log(usageFor("publish-status"));
-    return 0;
-  }
-  const noticeLimit = parsePositiveIntFlag(values["notice-limit"], "--notice-limit");
-  if (noticeLimit instanceof Error) {
-    console.error(noticeLimit.message);
-    return 2;
-  }
-
-  const { cfg, node } = loadCtx();
-  const result = await publishPostureStatus({
-    node,
-    cfg,
-    dryRun: values["dry-run"] === true,
-    noticeSince: values.since,
-    noticeLimit,
-  });
-  if (values.json) {
-    console.log(JSON.stringify(result, null, 2));
-    return 0;
-  }
-  const action = result.dryRun ? "DRY-RUN" : "PUBLISHED";
-  console.log(
-    `${action} situations posture snapshot captured_at=${result.capturedAt} posture=${result.posture.length} notices=${result.notices.length} pages=${result.snapshots.length}`,
-  );
-  console.log(
-    `schemas snapshot=${result.schemaHashes.snapshot} posture=${result.schemaHashes.posture} notice=${result.schemaHashes.notice}`,
-  );
-  return 0;
-}
-
-function parsePositiveIntFlag(value: string | undefined, name: string): number | undefined | Error {
-  if (value === undefined) return undefined;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) return new Error(`invalid ${name} ${value}`);
-  return parsed;
-}
-
-async function listSituationsFromConfig(): Promise<Situation[]> {
-  const { cfg, node } = loadCtx();
-  // preflight() only ever looks at active/monitoring situations, so the
-  // indexed (cheap) read is always sufficient here.
-  return await listActiveSituationsIndexed(node, cfg);
-}
-
-function loadSituationFile(path: string): Situation {
-  const body = readFileSync(path, "utf8");
-  return normalizeSituation(JSON.parse(body) as SituationInput, undefined, {
-    touchUpdatedAt: false,
-  });
-}
-
-function renderList(situations: Situation[]): string {
-  if (situations.length === 0) return "No active situations.";
-  const lines = situations.map((s) => {
-    const phase = s.current_phase ? ` phase=${s.current_phase}` : "";
-    return `${s.severity.toUpperCase()} ${s.status.padEnd(10)} ${s.slug}${phase}\n  ${s.title}`;
-  });
-  return lines.join("\n");
-}
-
-function renderSituation(s: Situation): string {
-  const scopes = [
-    s.scope_repos.length ? `repos=${s.scope_repos.join(",")}` : "",
-    s.scope_systems.length ? `systems=${s.scope_systems.join(",")}` : "",
-    s.scope_routines.length ? `routines=${s.scope_routines.join(",")}` : "",
-    s.scope_automations.length ? `automations=${s.scope_automations.join(",")}` : "",
-  ].filter(Boolean);
-  const phases = s.phases.map((phase) => {
-    const current = phase.slug === s.current_phase ? "*" : " ";
-    return `${current} ${phase.slug} [${phase.state}] ${phase.label}\n    ${phase.summary}`;
-  });
-  return [
-    `${s.title}`,
-    `${s.severity.toUpperCase()} ${s.status} ${s.slug}`,
-    s.summary,
-    scopes.length ? `Scope: ${scopes.join(" ")}` : "Scope: global",
-    s.blocked_actions.length ? `Blocked: ${s.blocked_actions.join(", ")}` : "",
-    s.requires_human_clearance.length
-      ? `Requires clearance: ${s.requires_human_clearance.join(", ")}`
-      : "",
-    s.preflight_message ? `Preflight: ${s.preflight_message}` : "",
-    phases.length ? `Phases:\n${phases.join("\n")}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-function renderPreflight(result: ReturnType<typeof preflight>): string {
-  const lines = result.ok
-    ? [`OK: ${result.checked.action}`]
-    : result.blocks.map((block) => {
-        const label =
-          block.reason === "blocked" ? "BLOCKED" : "REQUIRES HUMAN CLEARANCE";
-        return `${label}: ${block.action} by ${block.situation.slug}\n  ${block.message}`;
-      });
-  // An advisory never changes the verdict or the exit code. It exists so a
-  // caller reading OK also reads the sentence that forbids what it is about to
-  // do, when the Situation holding that sentence did not declare the scope.
-  for (const advisory of result.advisories) {
-    lines.push(
-      `ADVISORY: ${advisory.situation.slug} text forbids ${advisory.action}, ` +
-        `but its scope does not declare it, so this preflight did not block. ` +
-        `Read the Situation before you act.\n  ${advisory.message}`,
-    );
-  }
-  return lines.join("\n");
-}
-
-if (import.meta.main) {
-  let captureTopLevel: CaptureSentryException = async () => {};
-
-  initCliSentry()
-    .then((capture) => {
-      captureTopLevel = capture;
-      return main(Bun.argv.slice(2));
-    })
-    .then((code) => process.exit(code))
-    .catch((err) => {
-      if (
-        err instanceof FsituationsError ||
-        err instanceof RecordConflict
-      ) {
-        console.error(`situations: ${err.message}`);
-        if (err instanceof FsituationsError && err.hint) console.error(`hint: ${err.hint}`);
-        process.exit(err instanceof FsituationsError && err.code.startsWith("missing") ? 2 : 1);
+    case "show": {
+      const { item } = requireItem(page, checkSlug(rest[0]));
+      emit(opts, item, () => console.log(itemBlock(item, day)));
+      return 0;
+    }
+    case "add": {
+      const slug = checkSlug(rest[0]);
+      const level = checkLevel(opts.level);
+      const item: Item = {
+        project: name,
+        slug,
+        title: checkText("title", opts.title, MAX_TITLE, true),
+        level,
+        areas: checkAreas(opts.area),
+        owner: checkText("owner", opts.owner, MAX_OWNER, true),
+        detail: checkText("detail", opts.detail, MAX_DETAIL, false),
+        review_by: opts["review-by"] ? checkDate(opts["review-by"]) : addDays(day, DEFAULT_REVIEW_DAYS[level]),
+        created_at: now,
+        updated_at: now,
+      };
+      await withConflictMessage(() => createItem(node, item, page.rows.get(slug) ?? null));
+      emit(opts, item, () => console.log(`added ${slug} (${LABEL[level]}, review by ${item.review_by})`));
+      return 0;
+    }
+    case "edit": {
+      const { row, item } = requireItem(page, checkSlug(rest[0]));
+      const next: Item = {
+        ...item,
+        title: opts.title !== undefined ? checkText("title", opts.title, MAX_TITLE, true) : item.title,
+        level: opts.level !== undefined ? checkLevel(opts.level) : item.level,
+        owner: opts.owner !== undefined ? checkText("owner", opts.owner, MAX_OWNER, true) : item.owner,
+        detail: opts.detail !== undefined ? checkText("detail", opts.detail, MAX_DETAIL, false) : item.detail,
+        areas: opts.area !== undefined ? checkAreas(opts.area) : item.areas,
+        review_by: opts["review-by"] !== undefined ? checkDate(opts["review-by"]) : item.review_by,
+        updated_at: now,
+      };
+      await withConflictMessage(() => replaceItem(node, next, row));
+      emit(opts, next, () => console.log(`updated ${next.slug}`));
+      return 0;
+    }
+    case "renew": {
+      const { row, item } = requireItem(page, checkSlug(rest[0]));
+      let reviewBy: string;
+      if (opts["review-by"]) reviewBy = checkDate(opts["review-by"]);
+      else {
+        const days = opts.days !== undefined ? Number(opts.days) : DEFAULT_REVIEW_DAYS[item.level];
+        if (!Number.isInteger(days) || days < 1 || days > 365) fail("bad_days", "--days is a whole number from 1 to 365.");
+        reviewBy = addDays(day, days);
       }
-      void captureTopLevel(err, { entrypoint: "cli", top_level: "true" }).finally(() => {
-        console.error(err instanceof Error ? err.stack ?? err.message : String(err));
-        process.exit(1);
+      const next = { ...item, review_by: reviewBy, updated_at: now };
+      await withConflictMessage(() => replaceItem(node, next, row));
+      emit(opts, next, () => console.log(`renewed ${next.slug}: review by ${reviewBy}`));
+      return 0;
+    }
+    case "close": {
+      const slug = checkSlug(rest[0]);
+      const { row } = requireItem(page, slug);
+      await withConflictMessage(() => deleteItem(node, name, slug, row));
+      emit(opts, { closed: slug }, () => console.log(`closed ${slug}`));
+      return 0;
+    }
+    case "areas": {
+      if (rest[0] === "set") {
+        const repo = rest[1];
+        if (!repo || !REPO.test(repo)) fail("bad_repo", "Usage: situations areas set <owner/name> [<area>...]");
+        const map = { ...page.repoAreas };
+        const areas = rest.slice(2).length ? checkAreas(rest.slice(2)).filter((a) => a !== "all") : [];
+        if (areas.length) map[repo] = areas;
+        else delete map[repo];
+        await withConflictMessage(() => writeRepoAreas(node, name, map, page.projectRow, now));
+        emit(opts, map, () => console.log(areas.length ? `${repo} -> ${areas.join(", ")}` : `${repo} has no areas`));
+        return 0;
+      }
+      if (rest.length) fail("usage", "Usage: situations areas [set <owner/name> [<area>...]]");
+      emit(opts, page.repoAreas, () => {
+        const entries = Object.entries(page.repoAreas);
+        if (!entries.length) console.log(`No repos have areas in project "${name}".`);
+        for (const [repo, areas] of entries) console.log(`${repo} -> ${areas.join(", ")}`);
       });
-    });
+      return 0;
+    }
+  }
+  return 2;
 }
+
+run(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (error: unknown) => {
+    if (error instanceof FsituationsError) {
+      console.error(`situations: ${error.message}`);
+      if (error.hint) console.error(`hint: ${error.hint}`);
+      process.exit(error.code === "usage" ? 2 : 1);
+    }
+    if (error instanceof Error && (error as { code?: string }).code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
+      console.error(`situations: ${error.message}`);
+      process.exit(2);
+    }
+    console.error(`situations: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  },
+);

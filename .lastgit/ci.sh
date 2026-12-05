@@ -29,17 +29,22 @@ bun run typecheck
 echo "== artifact build =="
 bun run build
 
-echo "== lastdb-app.json: version, access, no named alternate key, no marked field =="
+echo "== lastdb-app.json: generated from src/schemas.ts =="
+bun scripts/manifest.ts --check
 want_version=$(jq -r .version package.json)
 jq -e --arg version "$want_version" '
   ([.schemas[] | "\(.owner_app_id)/\(.name)"]) as $names
   | .app_id == "situations" and .version == $version and .dependencies == []
-  and (.schemas | length == 7)
+  and (.schemas | length == 2)
   and (.schemas | all(.record_keys.alternates == {} and (has("field_keys") | not)))
   and .access == {"read": $names, "write": $names, "extensions": []}
 ' lastdb-app.json >/dev/null || {
-  echo "lastdb-app.json: wrong version, access, dependencies, a named alternate key, or a marked field" >&2
+  echo "lastdb-app.json: wrong version, access, dependencies, or schema keys" >&2
   exit 1
 }
+
+echo "== cli smoke (no node) =="
+bun src/cli.ts --help >/dev/null
+test "$(bun src/cli.ts version)" = "$want_version"
 
 echo "lastgit ci gate PASSED"

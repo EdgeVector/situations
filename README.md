@@ -1,360 +1,61 @@
 # situations
 
-`situations` is a LastDB app for current operational posture: active
-situations, phase/set breakdowns, scope, links, agent-facing preflight
-policy, and a **non-blocking notice feed** for agent-impacting changes
-(upgrades, restarts, cutovers).
+One short page per project that says what is going on right now, for the
+people and the AI agents working on it.
 
-It fills the gap between brain and kanban:
+- **Headline.** Every agent reads it at the start of every session: one line for
+  each current P0 and P1, plus notes that apply to all areas. At most 10 lines.
+- **Areas.** An agent working in a repo also reads the full detail of the items
+  in that repo's areas, and nothing else.
 
-- Brain stores durable rationale and decisions.
-- Kanban stores work items.
-- **Situations (posture)** store current shared reality agents must respect
-  before mutating shared systems.
-- **Notices** are time-stamped FYIs so agents can attribute flapping
-  (“LastDB was upgraded 8 minutes ago”) without opening a false incident.
+It holds no metrics, blocks nothing, and is not a ticket tracker. Design:
+https://claude.ai/artifact/VHTpVQLEL2QX1R3zaqYhxX (Brain
+`design-situations-v2-commitments-protected-environments`).
 
-| | Situation | Notice |
-|---|---|---|
-| Job | Constrain agents | Contextualize anomalies |
-| Blocks preflight? | Yes | **Never** |
-| Lifecycle | Until resolved | Short TTL (default 24h) |
-
-## Agent contract
-
-### 0. `scope_routines` is not a panic button (Tom 2026-07-14)
-
-**Do not set `scope_routines` / `scope_automations` to bare `"*"`** for active
-situations unless the issue is *truly* fleet-wide **and** Tom has been paged
-on Discord needs-human.
-
-| Field | Job |
-|-------|-----|
-| `blocked_actions` / `requires_human_clearance` | Stop the **dangerous action** (restore cloud_sync, re-enable CI, …) |
-| `scope_systems` / `scope_repos` | Scope **preflight** for agents touching those systems/repos |
-| `scope_routines` | Only routines whose **id** should be skip-fenced by routinesd |
-
-A bare `*` is a **global fleet kill switch**: routinesd skip-fences *every*
-scheduled routine (kanban pickup, dogfood, probes, …). That froze PR shipping
-during the 2026-07-14 cloud-sync memory incident even though the real hazard
-was only `reenable-cloud-sync` / restore of `cloud_sync.json`.
-
-**Right shape for a contained subsystem incident:**
-
-- `blocked_actions`: the few verbs that must not run
-- `scope_routines`: `[]` **or** narrow globs (`*dmg*`, `*cloud-sync*`)
-- `allowed_actions`: keep shipping (`open-pr`, `draft-fix`, …) when safe
-
-`situations put` **rejects** bare `*` on active/monitoring situations unless
-you pass `--allow-global-scope` (escape hatch only).
-
-Prior art: DMG deprecation used `["*dmg*", "*desktop*", "*fold-app*"]`, not `*`.
-
-### 1. Posture (must respect)
-
-Agents should check Situations before starting work. Use the readable
-default, or `--field` to pull specific columns as plain tab-separated text —
-**do not pipe `--json` into `python -c`/`node -e` to reformat it** (that trips
-the inline-JSON-parse safety hook):
+## Use
 
 ```bash
-situations list                                # human-readable (+ notice banner if any)
-situations list --field slug,status,severity   # plain TSV, one row per situation
+situations                                  # the headline
+situations brief --repo EdgeVector/lastdb   # headline + detail for that repo's areas
+situations brief --area sharing             # headline + detail for one area
+situations list                             # every item, including ones past review
+situations show <slug>
+
+situations add <slug> --title "..." --level p0|p1|note --owner <name> \
+  [--area <name>]... [--detail "..."] [--review-by YYYY-MM-DD]
+situations edit <slug> [--title ...] [--level ...] [--area ...] [--detail ...]
+situations renew <slug> [--days N | --review-by YYYY-MM-DD]
+situations close <slug>                     # deletes the item
+
+situations areas                            # repo -> areas map
+situations areas set EdgeVector/lastdb lastdb sharing
 ```
 
-`--field <comma,sep>` is available on `list`, `show`, `preflight`, and
-`notices`. It prints the requested fields as tab-separated columns (missing
-field → empty cell; array fields like `scope_repos` join with `,`). Common
-fields: `slug`, `status`, `severity`, `title`, `current_phase`, `scope_repos`.
-On `preflight` it projects the blocking situations (their fields plus
-`reason`, `action`, `message`) and prints nothing when the action is allowed:
+`--project <name>` (or `SITUATIONS_PROJECT`) picks the project; the default is
+`default`. `--json` gives machine-readable output.
 
-```bash
-situations show <slug> --field slug,current_phase
-situations preflight --action enable-ci --repo EdgeVector/lastdb --field slug,reason
-```
+## Items
 
-`--json` (full machine-readable output) remains available when you need the
-whole record, but prefer `--field` for pulling one or two values.
-
-### 2. Notices (context when things look wrong)
-
-Before declaring an incident, restarting shared infra, or treating timeouts /
-socket blips as a new outage, check recent notices:
-
-```bash
-situations notices --since 1h
-situations notices --since 30m --system lastdbd
-situations notices --field slug,at,kind,title
-```
-
-If a matching notice exists (e.g. LastDB upgrade), treat symptoms as expected
-fallout unless they continue past the notice window.
-
-### 3. Producers (must post after the action)
-
-Skills and scripts that change agent-facing shared systems **must** post a
-notice in the same step that did the thing:
-
-```bash
-situations notice --title "LastDB upgraded to 0.22.8" --kind upgrade \
-  --system lastdbd --system primary-brain \
-  --app brain --app kanban --app situations \
-  --actor skill:lastdb-safe-upgrade \
-  --summary "brew 0.22.7 → 0.22.8; brief socket blips expected ~10–15m" \
-  --expires-hours 12
-```
-
-Or from JSON: `situations notice put examples/lastdb-upgrade-notice.json`.
-
-Prefer `last-stack-post-notice` (best-effort, never fails the caller) when
-Last Stack is installed.
-
-**Known producers (must post after the action):**
-
-| Producer | When |
+| Field | Meaning |
 |---|---|
-| `lastdb-safe-upgrade` / `safe-upgrade-lastdb.sh` | GREEN live brew upgrade of lastdbd |
-| `last-stack-self-upgrade` | Fast-forward + setup succeeded |
-| `last-stack-install-apps` | App clone/link completed |
-| `cutover-to-mini.sh` | Mini cutover finished |
+| level | `p0`: broken or at risk now. `p1`: a real problem being worked on. `note`: be aware. |
+| areas | Area names, or `all` (the default). |
+| owner | The person who keeps the item true and closes it. |
+| detail | A short paragraph with what to do or avoid and a link. |
+| review by | P0/P1 default 7 days, notes 30 days. Past this date an item leaves the headline and is listed as past review until its owner renews or closes it. |
 
-Volume rules: only agent-impacting shared systems; one notice per action (not
-retry spam); not every PR merge.
+## Storage
 
-## Install
+Two LastDB schemas, declared in `src/schemas.ts` (`lastdb-app.json` is generated
+from it with `bun scripts/manifest.ts`):
 
-```bash
-lastdb app install situations
-```
+- `situations/Item`, HashRange: hash = project, range = item slug. A whole
+  page is one range read.
+- `situations/Project`, Hash: hash = project. The repo -> areas map.
 
-The manifest `lastdb-app.json` declares the LastDB access the app needs
-(read and write on its seven schemas) and lists the schemas. The installer
-places them under the fixed names `situations/<Name>`, and the command links
-`situations` and `fsituations` point at `lastdb`, which starts the app on the
-app socket with `LASTDB_SOCKET_PATH` and `LASTDB_APP` set. The app builds no
-socket path itself. Run outside the launcher (for example `bun src/cli.ts` in a
-checkout), it asks `lastdb status --json` for the owner socket.
+## Development
 
-There is no setup command and no config file. A first install on a node that holds
-no Situations data places seven empty schemas. `situations list` then prints
-`No active situations.`, `notices` prints none, and `preflight` allows every
-action.
-
-To inspect the current install:
-
-```bash
-situations which --json
-situations which --check
-```
-
-`which --check` exits nonzero when the executable does not resolve under
-`~/.local/share/lastdb-apps/situations`.
-
-If the Situation check cannot run, agents may continue read-only local
-inspection, but must not mutate shared systems until the Situation check
-succeeds or Tom explicitly clears the action. Shared-system mutations include
-CI changes, routine or automation restarts, deployment/release-gate changes, PR
-merge settings, and production/shared infrastructure changes.
-
-Before a shared-system mutation, run a scoped preflight:
-
-```bash
-situations preflight --action enable-ci --repo EdgeVector/lastdb
-```
-
-If preflight blocks the action or requires human clearance, stop and cite the
-Situation slug.
-
-## Observability
-
-The CLI initializes Sentry only when `OBS_SENTRY_DSN` is set. Without a DSN,
-startup and command behavior are unchanged. Unexpected top-level failures are
-reported with `service=situations-cli`; typed Situations errors keep
-their normal stderr and exit-code paths.
-
-Supported environment tags:
-
-```bash
-OBS_SENTRY_DSN=<resolved-at-launch>   # resolve from LastSecrets; do not commit raw DSNs
-OBS_SENTRY_ENVIRONMENT=dev            # optional
-OBS_SENTRY_RELEASE=situations@0.2.0   # optional; defaults to package version
-```
-
-## Commands
-
-```bash
-bun run src/cli.ts schema
-bun run src/cli.ts doctor   # read only: each gate partition can be read
-bun run src/cli.ts put <json-file>
-bun run src/cli.ts list
-bun run src/cli.ts list --field slug,status,severity
-bun run src/cli.ts notice --title "…" --kind upgrade --system lastdbd
-bun run src/cli.ts notices --since 30m
-bun run src/cli.ts preflight --action enable-ci --repo EdgeVector/lastdb
-bun run src/cli.ts publish-status --json
-```
-
-`preflight` exits `0` when the action is allowed and `3` when an active
-situation blocks the action or requires human clearance. Notices never change
-preflight exit codes.
-
-## Admin posture+notices publication
-
-`situations publish-status` writes privacy-safe slim records to three
-publication schemas. The `deliver-status` command is removed: the LastDB route
-it called (`/api/sharing/deliver`) no longer exists.
-
-### What gets published (privacy-safe only)
-
-| Record | Key | Fields |
-|--------|-----|--------|
-| `situations/SituationAdminSnapshot` | `posture-latest`, then `posture-latest/page-0001` … | captured_at, posture/notice counts + one page of each JSON list, schema_hashes_json |
-| `situations/SituationAdminPosture` | `<slug>` | slug, severity, status, summary, blocked_actions |
-| `situations/SituationAdminNotice` | `<slug>` | kind, at, title, summary, systems |
-
-A format 7 or later home refuses a record above 64 KiB. One snapshot record
-with both full lists grows with every situation and notice: the CI seed of 64
-situations and 64 notices is a 157,727-byte record. So the snapshot is split
-into pages of the same schema. `posture-latest` is page 0. Each page holds up
-to 8 items of each list, and fewer when the items are large, so that the field
-values of a page stay at or below 48 KiB. Every page repeats `captured_at`, the
-two total counts, and `schema_hashes_json`. To read a snapshot, read page 0 by
-key. If it holds both full lists, it is the only page. Otherwise the page size
-is the longer list on page 0, the page count is
-`ceil(max(posture_count, notice_count) / page size)`, and one batch read gets
-the other pages by key.
-
-Active/monitoring posture only. Notices default to `--since 24h` (not expired).
-Full `phases_json`, preflight message bodies, and secret material are never
-written to these slim schemas.
-
-### Publish command
-
-```bash
-situations publish-status --json
-situations publish-status --dry-run --json   # no write
-```
-
-## Schema
-
-The app owns seven separate record types: situation, notice, index entry,
-notice history, and three privacy-safe publication schemas. Print the definitions:
-
-```bash
-bun run src/cli.ts schema --type all
-bun run src/cli.ts schema --type notice
-```
-
-The app needs LastDB API 51 or later (the removal of named alternate keys). The
-app and its registry manifest declare the same seven schemas under the
-`situations` namespace. Each schema declares its primary key separately from
-its record fields. The installer places them from the manifest.
-
-No schema names an alternate key and no field is marked as an alternate key.
-The entry partitions below are ordinary records under a hash and range, not
-alternate keys, so LastDB computes nothing for them. The CI manifest check
-requires that `record_keys.alternates` is empty and that no schema has
-`field_keys`.
-
-Canonical field reuse shares definitions only. The seven record types keep
-their own values. The publication records contain summaries; they do not use
-alternate keys on the full source records. A publication request uses the fixed
-owned schema names and one batch for each bounded set of writes.
-
-Partial edits preserve unmodified fields and metadata. A revision conflict
-causes the app to read the record again and recalculate its index changes.
-
-### Index layout (a list that grows is one record per entry)
-
-A LastDB node refuses one field value above its ceiling (256 KiB by default;
-HTTP 413 `field_value_too_large`). A list that grows is therefore never one field.
-
-- `situations/IndexEntry` (HashRange): one record
-  of at most 4 KiB per entry. No TTL.
-- `situations/NoticeHistory` (HashRange): the
-  notice log, shaped for a node TTL. Its range key starts with 20 digits.
-
-| Schema | Partition (hash) | Entry key (range) | Entry holds |
-|---|---|---|---|
-| `IndexEntry` | `active_situations` | situation slug | `status`, `severity`, `updated_at`, `expires_at`, and the situation when it fits |
-| `IndexEntry` | `situation_history_day:<YYYY-MM-DD>` | situation slug | `created_at` |
-| `IndexEntry` | `situation_history_days` | `YYYY-MM-DD` | nothing |
-| `IndexEntry` | `notice_history_days` | `YYYY-MM-DD` | nothing |
-| `IndexEntry` | `notice_long_expiry` | `<20-digit unix seconds of expires_at>#<slug>` | as a notice history entry; only long-lived notices |
-| `NoticeHistory` | `notice_history_day:<YYYY-MM-DD>` (UTC day of `at`) | `<20-digit unix seconds of created_at>#<slug>` | `at`, `created_at`, `expires_at`, `kind`, `scope_systems`, `scope_apps`, and the notice when it fits |
-
-A partition is read with one range query and grown with one small write. An
-entry carries the whole notice or situation only when it stays under 4 KiB,
-which every real one does (about 1 KiB). One record is 14 to 21 fields, and the
-node loads each field and keeps it in its warm set, against one field for
-the entry. A record that does not fit is read from its own schema by slug with
-one multi-get (`HashRangeKeys`). `put` and `notice` write the record and its
-entries in ONE `POST /api/mutations/batch`.
-
-**A write touches only the entry of the record it writes.** Several devices may
-write at once; per field the newer stamp wins. A writer therefore never reads a
-list, rewrites it, or deletes another entry (a stale reader's delete would have
-the later write time and win). A reader drops an entry that has expired by its
-own clock.
-
-**Multi-device (the database keeps conflicts; the app owns the shape).**
-1. Different slugs never conflict: each has its own record and its own entry.
-2. The same slug is written by `put` as one batch, so one device wins both the
-   record and the entry.
-3. A reader never writes an entry, and never deletes one.
-
-**Preflight fails closed.** An entry that cannot be parsed, or that points at no
-record, stops `preflight` with exit 3 (and `list --all`, `notices`) instead of
-being skipped; the message names the command that removes it
-(`echo '{"slug":"X","title":"X","status":"resolved"}' | situations put -`). A
-node that has not loaded IndexEntry and NoticeHistory is an error
-(`index_layout_missing`) and never an empty list. A loaded layout with no
-entries is a valid empty answer.
-
-#### Default notices list
-
-There is no cached "recent notices" row any more: it was one field value rewritten by
-every writer (two writers lost a notice from it for good) and it had to be
-capped. `situations notices` reads the day partitions that can hold the notice:
-`--all` every day, `--since <window>` the days of the window, and with neither
-today and yesterday (UTC), because the default expiry is 24 h from `at`.
-
-The default list shows the **50 newest** non-expired notices and ends with
-`N more notices; use --all or --since` (on stderr with `--json` or `--field`, so
-stdout stays one JSON array). `--all` and `--since` are not capped.
-
-A notice with a custom expiry over 24 h (revenant-watch uses 168 h), a future
-`at`, or no expiry would be missed by the day read. Each also gets a small entry
-in `notice_long_expiry`, keyed by when it expires, that the default read
-includes (an ordered range read of the entries that have not expired yet).
-
-#### TTL-ready shape (PROPOSED; this code sets no policy)
-
-A node TTL (lastdb#155) reads the entry time from the first 20 digits of a range
-key: a key in any other form never expires. So `NoticeHistory` uses
-`<20-digit zero-padded unix seconds of created_at>#<slug>` (`created_at` never
-changes, so an update rewrites one key; the slug is the text after the first
-`#`). A negative or non-finite time THROWS instead of clamping to 0 (a TTL would
-delete that entry at once). The hash is a UTC DAY slice, never an hour slice: the
-node's registry of hash partitions never shrinks. `IndexEntry` (active set, situation history,
-the day lists, `notice_long_expiry`) is not a log and gets no TTL; the day lists
-grow by one tiny record a day.
-
-Proposed policy: `Notice` 90 days. The manifest TTL step is built separately. A policy has no
-backfill, must exist before the first write, and must name BOTH installed names
-of the schema (`situations/NoticeHistory` and its canonical hash). Entries
-written before a policy exists will never expire.
-
-## Standard canonical vocabulary
-
-`src/canonical-fields.json` defines 50 standard concepts for the four operational schemas and three status publication schemas.
-Publication uses their exact names, descriptions, types, and versions.
-The command interface keeps its local names.
-Exact-schema maps translate projections, mutations, batches, and schema metadata.
-Record values, keys, cursors, and JSON payloads remain intact.
-
-The installer submits the canonical definitions in `lastdb-app.json` through normal schema declarations.
-The schema service checks names, definitions, types, and concept reuse for every caller.
-No special vocabulary key or operator approval path exists.
-Full timestamps use `DateTime`; optional expiration dates and decimal counts keep explicit text definitions.
+Work in a worktree from the portal (`./bin/wt start <branch>`). CI runs
+`.lastgit/ci.sh` (syntax, install, typecheck, build, manifest check) and
+`product-operations.yml`, which runs the real CLI on a fresh LastDB nightly node.
+There are no tests.

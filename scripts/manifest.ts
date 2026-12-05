@@ -24,6 +24,17 @@ const manifest = {
     homepage_url: "https://github.com/EdgeVector/situations",
   },
   run: { runtime: "bun", entrypoint: "src/cli.ts" },
+  // How the registry installer prepares, links and checks an installed copy.
+  install: {
+    prepare: [{ argv: ["bun", "install", "--frozen-lockfile"], timeout_s: 300 }],
+    links: [
+      { source: "bin/registry-situations", command: "situations" },
+      { source: "bin/registry-fsituations", command: "fsituations" },
+    ],
+    probe: [{ argv: ["./bin/registry-situations", "--help"], timeout_s: 30 }],
+    post_install: [],
+    requires: [],
+  },
   dependencies: [],
   access: { read: names, write: names, extensions: [] },
   schemas: SCHEMAS,

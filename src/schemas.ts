@@ -1,12 +1,22 @@
+/**
+ * The two record types. This file is the one source for `lastdb-app.json`:
+ * `bun scripts/manifest.ts` writes the manifest from it, and CI checks that the
+ * committed manifest matches.
+ *
+ * - `Item` (HashRange): hash = project, range = item slug. A whole project page
+ *   is one range read under one hash.
+ * - `Project` (Hash): hash = project. The repo -> areas map for that project.
+ */
 export const OWNER_APP_ID = "situations";
 
-export type FieldType = "String" | "DateTime" | { Array: "String" };
+type FieldType = "String" | { Array: "String" };
+type Field = { name: string; type: FieldType; description: string };
 
 export type SchemaDefinition = {
   name: string;
   owner_app_id: string;
   descriptive_name: string;
-  purpose_statement?: string;
+  purpose_statement: string;
   schema_type: "Hash" | "HashRange";
   record_keys: {
     primary: { kind: "hash" } | { kind: "hash_range"; range_type: "String" };
@@ -15,313 +25,89 @@ export type SchemaDefinition = {
   fields: string[];
   field_types: Record<string, FieldType>;
   field_descriptions: Record<string, string>;
-  field_classifications?: Record<string, string[]>;
-  field_data_classifications: Record<
-    string,
-    { sensitivity_level: number; data_domain: string }
-  >;
+  field_versions: Record<string, number>;
+  field_classifications: Record<string, string[]>;
+  field_data_classifications: Record<string, { sensitivity_level: number; data_domain: string }>;
 };
 
-export type AddSchemaRequest = {
-  schema: SchemaDefinition;
-  mutation_mappers: Record<string, string>;
-};
+/** Canonical field names. Code reads and writes records with these names. */
+export const F = {
+  project: "situation_project_name",
+  slug: "situation_item_slug",
+  title: "situation_item_title",
+  level: "situation_item_level",
+  areas: "situation_item_area_names",
+  owner: "situation_item_owner_name",
+  detail: "situation_item_detail_text",
+  reviewBy: "situation_item_review_by_date",
+  createdAt: "situation_item_created_at",
+  updatedAt: "situation_item_updated_at",
+  repoAreas: "situation_project_repo_areas_json",
+  projectUpdatedAt: "situation_project_updated_at",
+} as const;
 
-export const STATUS_VALUES = ["active", "monitoring", "resolved", "archived"] as const;
-export type SituationStatus = (typeof STATUS_VALUES)[number];
+const ITEM_FIELDS: Field[] = [
+  { name: F.project, type: "String", description: "the project a situation item belongs to" },
+  { name: F.slug, type: "String", description: "the short unique name of a situation item within its project" },
+  { name: F.title, type: "String", description: "the one-line title of a situation item, as shown in the headline" },
+  { name: F.level, type: "String", description: "the level of a situation item: p0, p1, or note" },
+  { name: F.areas, type: { Array: "String" }, description: "the project areas a situation item applies to, or all" },
+  { name: F.owner, type: "String", description: "the person who keeps a situation item true and closes it" },
+  { name: F.detail, type: "String", description: "a short paragraph on what is happening, what to do or avoid, and a link" },
+  { name: F.reviewBy, type: "String", description: "the UTC date (YYYY-MM-DD) after which a situation item leaves the headline unless renewed" },
+  { name: F.createdAt, type: "String", description: "when a situation item was added, as an RFC 3339 UTC time" },
+  { name: F.updatedAt, type: "String", description: "when a situation item last changed, as an RFC 3339 UTC time" },
+];
 
-export const SEVERITY_VALUES = ["p0", "p1", "p2", "p3"] as const;
-export type Severity = (typeof SEVERITY_VALUES)[number];
+const PROJECT_FIELDS: Field[] = [
+  { name: F.project, type: "String", description: "the project a situation item belongs to" },
+  { name: F.repoAreas, type: "String", description: "a JSON object that maps each owner/name repository to its project area names" },
+  { name: F.projectUpdatedAt, type: "String", description: "when the project settings last changed, as an RFC 3339 UTC time" },
+];
 
-export const NOTICE_KIND_VALUES = [
-  "upgrade",
-  "restart",
-  "deploy",
-  "config",
-  "cutover",
-  "other",
-] as const;
-export type NoticeKind = (typeof NOTICE_KIND_VALUES)[number];
-
-export const NOTICE_SEVERITY_HINT_VALUES = ["info", "warn"] as const;
-export type NoticeSeverityHint = (typeof NOTICE_SEVERITY_HINT_VALUES)[number];
-
-const SITUATION_FIELDS = [
-  "slug",
-  "title",
-  "summary",
-  "status",
-  "severity",
-  "scope_systems",
-  "scope_repos",
-  "scope_routines",
-  "scope_automations",
-  "current_phase",
-  "phases_json",
-  "blocked_actions",
-  "allowed_actions",
-  "requires_human_clearance",
-  "preflight_message",
-  "links_kanban",
-  "links_brain",
-  "owner",
-  "created_at",
-  "updated_at",
-  "expires_at",
-] as const;
-
-const NOTICE_FIELDS = [
-  "slug",
-  "kind",
-  "title",
-  "summary",
-  "at",
-  "scope_systems",
-  "scope_apps",
-  "actor",
-  "related_situation",
-  "severity_hint",
-  "expires_at",
-  "created_at",
-  "links_kanban",
-  "links_brain",
-] as const;
-
-const SITUATION_ARRAY_FIELDS = [
-  "scope_systems",
-  "scope_repos",
-  "scope_routines",
-  "scope_automations",
-  "blocked_actions",
-  "allowed_actions",
-  "requires_human_clearance",
-  "links_kanban",
-  "links_brain",
-] as const;
-
-const NOTICE_ARRAY_FIELDS = [
-  "scope_systems",
-  "scope_apps",
-  "links_kanban",
-  "links_brain",
-] as const;
-
-const GENERAL = { sensitivity_level: 0, data_domain: "general" };
-
-function fieldTypes(
-  fields: readonly string[],
-  arrayFields: readonly string[],
-): Record<string, FieldType> {
-  const arrays = new Set(arrayFields);
-  return Object.fromEntries(
-    fields.map((field) => [field, arrays.has(field) ? { Array: "String" } : "String"]),
-  ) as Record<string, FieldType>;
+function schema(
+  name: string,
+  descriptive: string,
+  purpose: string,
+  kind: "Hash" | "HashRange",
+  fields: Field[],
+): SchemaDefinition {
+  const by = <T>(value: (field: Field) => T) => Object.fromEntries(fields.map((field) => [field.name, value(field)]));
+  return {
+    name,
+    owner_app_id: OWNER_APP_ID,
+    descriptive_name: descriptive,
+    purpose_statement: purpose,
+    schema_type: kind,
+    record_keys: {
+      primary: kind === "Hash" ? { kind: "hash" } : { kind: "hash_range", range_type: "String" },
+      alternates: {},
+    },
+    fields: fields.map((field) => field.name),
+    field_types: by((field) => field.type),
+    field_descriptions: by((field) => field.description),
+    field_versions: by(() => 1),
+    field_classifications: by(() => ["no_index", "metadata"]),
+    field_data_classifications: by(() => ({ sensitivity_level: 0, data_domain: "general" })),
+  };
 }
 
-function generalClassifications(
-  fields: readonly string[],
-): SchemaDefinition["field_data_classifications"] {
-  return Object.fromEntries(fields.map((field) => [field, GENERAL]));
-}
+export const itemSchema = schema(
+  "Item",
+  "SituationItem_hashrange_v1",
+  "One current situation item (a P0, a P1 or a note) per project and slug, read as a whole project page with one range read",
+  "HashRange",
+  ITEM_FIELDS,
+);
 
-export const situationSchema: AddSchemaRequest = {
-  schema: {
-    name: "Situation",
-    owner_app_id: OWNER_APP_ID,
-    descriptive_name: "Situation",
-    purpose_statement:
-      "A current operational posture record with scope, phases, links, and agent-facing preflight policy",
-    schema_type: "Hash",
-    record_keys: { primary: { kind: "hash" }, alternates: {} },
-    fields: [...SITUATION_FIELDS],
-    field_types: fieldTypes(SITUATION_FIELDS, SITUATION_ARRAY_FIELDS),
-    field_descriptions: {
-      slug: "stable url-style id",
-      title: "one-line situation name",
-      summary: "short current-state summary",
-      status: "active|monitoring|resolved|archived",
-      severity: "p0|p1|p2|p3",
-      scope_systems: "systems affected by the situation",
-      scope_repos: "owner/name repos affected by the situation",
-      scope_routines: "routine names affected by the situation",
-      scope_automations: "automation names affected by the situation",
-      current_phase: "active phase/set slug",
-      phases_json: "JSON array of phase records, each with slug/label/state/summary/policy",
-      blocked_actions: "agent actions blocked while this situation is active",
-      allowed_actions: "agent actions explicitly allowed while active",
-      requires_human_clearance: "actions requiring human clearance",
-      preflight_message: "message shown when an agent preflight is blocked",
-      links_kanban: "related fkanban card slugs",
-      links_brain: "related fbrain record slugs",
-      owner: "human or routine responsible for the situation",
-      created_at: "RFC 3339 timestamp",
-      updated_at: "RFC 3339 timestamp",
-      expires_at: "optional RFC 3339 expiry timestamp",
-    },
-    field_classifications: {
-      title: ["word"],
-      summary: ["word"],
-      preflight_message: ["word"],
-    },
-    field_data_classifications: generalClassifications(SITUATION_FIELDS),
-  },
-  mutation_mappers: {},
-};
+export const projectSchema = schema(
+  "Project",
+  "SituationProject_hash_v1",
+  "The settings of one situations project: the map from each repository to its areas",
+  "Hash",
+  PROJECT_FIELDS,
+);
 
-/**
- * Non-blocking agent-impact FYI events (upgrades, restarts, cutovers).
- * Never participates in preflight. Default list hides expired rows.
- */
-export const noticeSchema: AddSchemaRequest = {
-  schema: {
-    name: "Notice",
-    owner_app_id: OWNER_APP_ID,
-    descriptive_name: "Notice",
-    purpose_statement:
-      "A time-stamped non-blocking FYI about an agent-impacting change (upgrade, restart, deploy) so other agents can attribute flapping instead of opening false incidents",
-    schema_type: "Hash",
-    record_keys: { primary: { kind: "hash" }, alternates: {} },
-    fields: [...NOTICE_FIELDS],
-    field_types: fieldTypes(NOTICE_FIELDS, NOTICE_ARRAY_FIELDS),
-    field_descriptions: {
-      slug: "stable url-style id, unique per event",
-      kind: "upgrade|restart|deploy|config|cutover|other",
-      title: "one-line notice headline",
-      summary: "short what-happened text agents can quote when diagnosing",
-      at: "RFC 3339 timestamp when the event happened",
-      scope_systems: "systems affected (e.g. lastdbd, forgejo)",
-      scope_apps: "agent-facing apps affected (e.g. brain, kanban, situations)",
-      actor: "who/what did it (skill:lastdb-safe-upgrade, agent id, human)",
-      related_situation: "optional Situation slug if this pairs with posture",
-      severity_hint: "info|warn — display only; never blocks preflight",
-      expires_at: "RFC 3339; default list hides notices past this time",
-      created_at: "RFC 3339 when the notice was recorded",
-      links_kanban: "related kanban card slugs",
-      links_brain: "related brain record slugs",
-    },
-    field_classifications: {
-      title: ["word"],
-      summary: ["word"],
-    },
-    field_data_classifications: generalClassifications(NOTICE_FIELDS),
-  },
-  mutation_mappers: {},
-};
-
-/**
- * One index entry per HashRange record: (`ie_h` partition) x (`ie_r` entry key).
- * A partition is a list that grows. A partition is read with ONE range query
- * under its hash; one entry is added or removed with ONE small write. No code
- * reads, rewrites or caps a whole list.
- *
- * This schema holds NO time-ordered log and carries NO TTL:
- *   active_situations                   situation slug  status, severity, expires_at, updated_at, and the situation when it fits
- *   situation_history_day:<YYYY-MM-DD>  situation slug  created_at
- *   situation_history_days              YYYY-MM-DD      empty
- *   notice_history_days                 YYYY-MM-DD      empty
- * (The notices themselves are in `NoticeHistory`, the TTL-ready schema.)
- *
- * Field names stay opaque (`ie_*`), as in brain's `*_hashrange_v1` schemas:
- * Schema Service field-unifies semantic names (slug, title, status, ...) into an
- * existing record identity, and opaque names plus one payload string mint a
- * novel HashRange identity. Do not rename them to something readable.
- *
- * `ie_payload` is the JSON of ONE small entry, at most `INDEX_ENTRY_MAX_BYTES`
- * (4 KiB). An entry carries the slug plus the fields a reader filters and sorts
- * on, and the whole Situation only when the entry still fits that budget (a real
- * situation does). An entry that does not fit is hydrated from its record by slug
- * with one batched multi-get. The record stays the source of truth, and the
- * record write and its entries are one batch.
- */
-export const INDEX_ENTRY_MARKER = "situations_index_entry_v1";
-export const NOTICE_HISTORY_MARKER = "situations_notice_history_v1";
-export const INDEX_ENTRY_MAX_BYTES = 4 * 1024;
-const INDEX_ENTRY_FIELDS = ["ie_h", "ie_r", "ie_payload", "ie_marker"] as const;
-
-export const indexEntrySchema: AddSchemaRequest = {
-  schema: {
-    name: "IndexEntry",
-    owner_app_id: OWNER_APP_ID,
-    descriptive_name: "IndexEntry_hashrange_v1",
-    purpose_statement:
-      "One small index entry per HashRange record (partition x entry key) so the active-situation set and situation history are read with a keyed range query and grown with one small write, never as one rewritten blob",
-    schema_type: "HashRange",
-    record_keys: { primary: { kind: "hash_range", range_type: "String" }, alternates: {} },
-    fields: [...INDEX_ENTRY_FIELDS],
-    field_types: fieldTypes(INDEX_ENTRY_FIELDS, []),
-    field_descriptions: {
-      ie_h: "opaque partition token (active_situations, situation_history_day:<day>, ...)",
-      ie_r: "opaque entry token (record slug, a day, or a __migrated__.<k> marker chunk)",
-      ie_payload: "json object of ONE entry (keys, filter fields, and the record when it fits), at most 4 KiB; empty for day entries",
-      ie_marker: "constant token situations_index_entry_v1",
-    },
-    field_classifications: {
-      ie_h: ["no_index", "metadata"],
-      ie_r: ["no_index", "metadata"],
-      ie_payload: ["no_index", "metadata"],
-      ie_marker: ["no_index", "metadata"],
-    },
-    field_data_classifications: generalClassifications(INDEX_ENTRY_FIELDS),
-  },
-  mutation_mappers: {},
-};
-
-/**
- * Notice history: a time-ordered LOG, one record per notice, shaped for a node
- * TTL (lastdb#155). A TTL needs the range key to START with the entry time as
- * unix seconds zero-padded to 20 digits; a key in any other form never expires.
- *
- *   hash  `nh_h` = `notice_history_day:<YYYY-MM-DD>`   a UTC DAY slice, never an
- *                  hour slice: the node's registry of hash partitions never shrinks
- *   range `nh_r` = `<20-digit unix seconds of created_at>#<slug>`
- *
- * `created_at` is the time the notice was recorded and never changes, so an
- * update rewrites the same key. The slug is the text after the first `#` (a slug
- * has none). The day is the UTC day of the notice's `at`.
- *
- * PROPOSED TTL: `Notice` 90 days. THIS CODE SETS NO POLICY. The manifest TTL step is built separately, and
- * a policy has no backfill and must name BOTH installed names of this schema
- * (`situations/NoticeHistory` and its canonical hash). Entries written before a
- * policy exists will never expire.
- *
- * Opaque `nh_*` names, for the same reason as `ie_*`.
- */
-const NOTICE_HISTORY_FIELDS = ["nh_h", "nh_r", "nh_payload", "nh_marker"] as const;
-
-export const noticeHistorySchema: AddSchemaRequest = {
-  schema: {
-    name: "NoticeHistory",
-    owner_app_id: OWNER_APP_ID,
-    descriptive_name: "NoticeHistory_hashrange_v1",
-    purpose_statement:
-      "One notice history entry per HashRange record (UTC day partition x creation time and slug) so notice history is read by day and expires by a node TTL, never as one rewritten blob",
-    schema_type: "HashRange",
-    record_keys: { primary: { kind: "hash_range", range_type: "String" }, alternates: {} },
-    fields: [...NOTICE_HISTORY_FIELDS],
-    field_types: fieldTypes(NOTICE_HISTORY_FIELDS, []),
-    field_descriptions: {
-      nh_h: "opaque partition token notice_history_day:<YYYY-MM-DD> (UTC day of the notice's at)",
-      nh_r: "opaque entry token: 20-digit zero-padded unix seconds of created_at, '#', then the notice slug",
-      nh_payload: "json object of ONE entry (filter fields, and the notice when it fits), at most 4 KiB",
-      nh_marker: "constant token situations_notice_history_v1",
-    },
-    field_classifications: {
-      nh_h: ["no_index", "metadata"],
-      nh_r: ["no_index", "metadata"],
-      nh_payload: ["no_index", "metadata"],
-      nh_marker: ["no_index", "metadata"],
-    },
-    field_data_classifications: generalClassifications(NOTICE_HISTORY_FIELDS),
-  },
-  mutation_mappers: {},
-};
-
-export type RecordType = "situation" | "notice" | "index_entry" | "notice_history";
-
-export function fieldsFor(type: RecordType): string[] {
-  if (type === "situation") return [...SITUATION_FIELDS];
-  if (type === "notice") return [...NOTICE_FIELDS];
-  if (type === "index_entry") return [...INDEX_ENTRY_FIELDS];
-  if (type === "notice_history") return [...NOTICE_HISTORY_FIELDS];
-  throw new Error(`Unknown record type: ${type}`);
-}
+export const SCHEMAS = [itemSchema, projectSchema] as const;
+export const ITEM = `${OWNER_APP_ID}/${itemSchema.name}`;
+export const PROJECT = `${OWNER_APP_ID}/${projectSchema.name}`;

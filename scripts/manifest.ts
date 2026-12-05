@@ -1,0 +1,42 @@
+#!/usr/bin/env bun
+/**
+ * Write lastdb-app.json from src/schemas.ts and package.json.
+ *   bun scripts/manifest.ts           write the file
+ *   bun scripts/manifest.ts --check   exit 1 when the committed file differs
+ */
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import pkg from "../package.json" with { type: "json" };
+import { OWNER_APP_ID, SCHEMAS } from "../src/schemas.ts";
+
+const root = join(import.meta.dir, "..");
+const target = join(root, "lastdb-app.json");
+const names = SCHEMAS.map((schema) => `${OWNER_APP_ID}/${schema.name}`);
+
+const manifest = {
+  app_id: OWNER_APP_ID,
+  version: pkg.version,
+  source: "https://github.com/EdgeVector/situations.git",
+  metadata: {
+    display_name: "situations",
+    description: pkg.description,
+    homepage_url: "https://github.com/EdgeVector/situations",
+  },
+  run: { runtime: "bun", entrypoint: "src/cli.ts" },
+  dependencies: [],
+  access: { read: names, write: names, extensions: [] },
+  schemas: SCHEMAS,
+};
+
+const text = `${JSON.stringify(manifest, null, 2)}\n`;
+if (process.argv.includes("--check")) {
+  if (readFileSync(target, "utf8") !== text) {
+    console.error("lastdb-app.json differs from src/schemas.ts. Run `bun scripts/manifest.ts` and commit the result.");
+    process.exit(1);
+  }
+  console.log("lastdb-app.json matches src/schemas.ts");
+} else {
+  writeFileSync(target, text);
+  console.log(`wrote ${target}`);
+}

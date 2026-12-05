@@ -182,6 +182,16 @@ def prepare_registry(args, node, output):
         require(payload.get("app_id") == "situations" and payload.get("sha") == args.candidate_revision
                 and payload.get("api_version") == api and payload.get("channel") == channel,
                 "The prepared registry declaration does not bind this exact app and API")
+    # The publish dry run also checks the install plan (prepare, links, probe), which --prepare does not.
+    dry = subprocess.run([str(args.daemon.with_name("lastdb")), "--data-dir", str(node.home), "app", "publish",
+                          "--manifest", str(args.candidate / "lastdb-app.json"), "--env", "dev",
+                          "--channel", "next", "--dry-run", "--json"],
+                         cwd=args.candidate, env=environment, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, timeout=180)
+    (output / "registry-dry-run.json").write_text(dry.stdout)
+    (output / "registry-dry-run.stderr").write_text(dry.stderr)
+    require(dry.returncode == 0 and json.loads(dry.stdout or "{}").get("ok") is not False,
+            "The registry publish dry run refused the manifest")
 
 
 def main():

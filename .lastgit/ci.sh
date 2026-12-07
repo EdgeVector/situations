@@ -34,7 +34,7 @@ bun scripts/manifest.ts --check
 want_version=$(jq -r .version package.json)
 jq -e --arg version "$want_version" '
   ([.schemas[] | "\(.owner_app_id)/\(.name)"]) as $names
-  | .app_id == "situations" and .version == $version and .dependencies == []
+  | .app_id == "situations" and .version == $version and .dependencies == {}
   and (.schemas | length == 2)
   and (.schemas | all(.record_keys.alternates == {} and (has("field_keys") | not)))
   and .access == {"read": $names, "write": $names, "extensions": []}

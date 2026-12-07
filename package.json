@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Situations app over LastDB: one short page per project with a headline of current P0s, P1s and notes, and per-area detail for agents.",
   "private": true,
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "bin": {
     "situations": "src/cli.ts",

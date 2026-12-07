@@ -35,7 +35,7 @@ const manifest = {
     post_install: [],
     requires: [],
   },
-  dependencies: [],
+  dependencies: {},
   access: { read: names, write: names, extensions: [] },
   schemas: SCHEMAS,
 };

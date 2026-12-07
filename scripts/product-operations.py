@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Hosted CI proof: run the actual Situations CLI on a fresh LastDB nightly node.
+"""Hosted CI proof: run the actual Situations CLI on a fresh node of a released LastDB.
+
+The workflow picks the release: the newest stable (the gate) or the newest
+nightly (a warning).
 
 The node starts on its own CI-owned home with cloud sync off. The harness places
 the two schemas from lastdb-app.json, registers the app with its declared
@@ -38,14 +41,15 @@ def cloud_off(node, output, phase):
     save(output / f"cloud-off-{phase}.json", status)
 
 
-def nightly_node(Node, expected_version):
-    """The lastdb helper Node for a prebuilt nightly daemon.
+def release_node(Node, channel, expected_version):
+    """The lastdb helper Node for a released daemon, stable or nightly.
 
     The helper expects a `bench-<revision>` CI build stamp in /api/version. A
-    nightly reports `<core>-nightly.<date>.g<oid9>`, so only that one refusal is
+    release reports its own version: `<core>` for a stable and
+    `<core>-nightly.<date>.g<oid9>` for a nightly. So only that one refusal is
     accepted while the daemon is alive, then the version is checked here.
     """
-    class NightlyNode(Node):
+    class ReleaseNode(Node):
         def start(self):
             try:
                 super().start()
@@ -54,9 +58,13 @@ def nightly_node(Node, expected_version):
                         or self.process is None or self.process.poll() is not None):
                     raise
             version = json.dumps(json.loads((self.output / "version.json").read_text()))
-            require("-nightly." in version and f".g{self.revision[:9]}" in version and expected_version in version,
-                    "The daemon is not the nightly of the selected revision")
-    return NightlyNode
+            if channel == "nightly":
+                named = "-nightly." in expected_version and expected_version.endswith(f".g{self.revision[:9]}")
+            else:
+                named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
+            require(named and expected_version in version,
+                    f"The daemon is not the {channel} release of the selected revision")
+    return ReleaseNode
 
 
 class Cli:
@@ -200,6 +208,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("candidate-revision", "daemon-revision", "daemon-version"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--daemon-channel", choices=("stable", "nightly"), required=True)
     args = parser.parse_args()
     require(os.environ.get("GITHUB_ACTIONS") == "true", "Hosted CI only")
     require(re.fullmatch(r"[a-f0-9]{40}", args.candidate_revision) and re.fullmatch(r"[a-f0-9]{40}", args.daemon_revision),
@@ -210,7 +219,7 @@ def main():
     sys.path.insert(0, str(args.lastdb_source / "scripts/benchmarks"))
     from node import Node
 
-    node = nightly_node(Node, args.daemon_version)(
+    node = release_node(Node, args.daemon_channel, args.daemon_version)(
         args.daemon, args.daemon_revision, args.output, temporary_directory=runner,
         environment={"LASTDB_SELF_METRICS_TO_DB": "false", "LASTDB_BYTE_BACKUP_V2_ENABLED": "false",
                      "LASTDB_TTL_SWEEP": "0"})
@@ -228,7 +237,7 @@ def main():
     for _, command, ms in timings:
         by_command.setdefault(command, []).append(ms)
     lines = ["## Situations product operations", "",
-             f"App `{args.candidate_revision}` on LastDB nightly `{args.daemon_version}` (`{args.daemon_revision}`), fresh home, cloud sync off.",
+             f"App `{args.candidate_revision}` on LastDB {args.daemon_channel} `{args.daemon_version}` (`{args.daemon_revision}`), fresh home, cloud sync off.",
              "The actual CLI ran on the app socket with only its declared access. Passed: empty page, add, duplicate refusal,",
              "repo areas, headline, area detail, past review, edit and renew across a flush and reopen, close,",
              "the 10-line limit, an ungranted app refused, and unsigned next/stable registry preparation.", "",

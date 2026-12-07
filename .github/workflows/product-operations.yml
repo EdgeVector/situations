@@ -1,21 +1,30 @@
 name: Situations product operations
+
+# Runs the actual situations CLI on a fresh node of a released LastDB and puts
+# what it measured in the job summary.
+#
+# Which LastDB (2026-12-07): LastDB keeps the app contract and proves it on
+# every build. This app proves itself on a released LastDB, here. The stable
+# release is the gate: ci-required calls this workflow and needs it. The newest
+# nightly runs the same commands as a warning: a failure there does not fail the
+# run. This app does not build LastDB and has no scheduled run for LastDB changes.
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: situations-product-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   operations:
-    name: Actual CLI on a LastDB nightly
-    # LastDB releases only the Apple silicon nightly.
+    name: Actual CLI on LastDB ${{ matrix.lastdb }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lastdb: [stable, nightly]
+    # The stable LastDB is the gate. The nightly is a warning.
+    continue-on-error: ${{ matrix.lastdb == 'nightly' }}
+    # LastDB releases only the Apple silicon build.
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -27,12 +36,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.10'
-      - name: Fetch and verify the latest lastdb nightly
+      - name: Fetch and verify the newest LastDB ${{ matrix.lastdb }}
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@52abc7a93c834d25217ee1b36479fa9a74ec280b
+        uses: EdgeVector/.github/lastdb-node@4f077922ba4692c03e53a440dffd2ed294f39bf8
         with:
+          channel: ${{ matrix.lastdb }}
           start: "false"
-      # The lastdb Node helper (scripts/benchmarks) at the nightly source, so the helper and daemon match.
+      # The lastdb Node helper (scripts/benchmarks) at the source commit of that release, so the helper and daemon match.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: EdgeVector/lastdb
@@ -41,12 +51,12 @@ jobs:
           persist-credentials: false
       - name: Require the actual source revisions
         env:
-          NIGHTLY_OID: ${{ steps.lastdb.outputs.revision }}
+          DAEMON_REVISION: ${{ steps.lastdb.outputs.revision }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
-          test "$(git -C lastdb rev-parse HEAD)" = "$NIGHTLY_OID"
+          test "$(git -C lastdb rev-parse HEAD)" = "$DAEMON_REVISION"
           # Registry declarations use the canonical public HTTPS clone URL.
           git -C candidate remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
       - name: Install app dependencies
@@ -62,28 +72,37 @@ jobs:
       - name: Run the CLI against a fresh node
         env:
           LASTDBD: ${{ steps.lastdb.outputs.lastdbd }}
-          NIGHTLY_OID: ${{ steps.lastdb.outputs.revision }}
-          NIGHTLY_VERSION: ${{ steps.lastdb.outputs.version }}
+          DAEMON_CHANNEL: ${{ matrix.lastdb }}
+          DAEMON_REVISION: ${{ steps.lastdb.outputs.revision }}
+          DAEMON_VERSION: ${{ steps.lastdb.outputs.version }}
         run: |
           python3 candidate/scripts/product-operations.py \
             --candidate "$GITHUB_WORKSPACE/candidate" --candidate-revision "$CANDIDATE_SHA" \
-            --daemon "$LASTDBD" --daemon-revision "$NIGHTLY_OID" --daemon-version "$NIGHTLY_VERSION" \
+            --daemon "$LASTDBD" --daemon-channel "$DAEMON_CHANNEL" \
+            --daemon-revision "$DAEMON_REVISION" --daemon-version "$DAEMON_VERSION" \
             --lastdb-source "$GITHUB_WORKSPACE/lastdb" \
             --output "$RUNNER_TEMP/situations-results"
       - name: Retain the run output
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: situations-operations-${{ github.run_id }}-${{ github.run_attempt }}
+          name: situations-operations-${{ matrix.lastdb }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/situations-results/
           if-no-files-found: warn
           retention-days: 14
+      - name: Warn when the nightly breaks this app
+        if: ${{ failure() && matrix.lastdb == 'nightly' }}
+        shell: bash
+        run: |
+          echo "::warning title=LastDB nightly::Situations does not pass on the newest LastDB nightly. This does not block. If the stable job passes, report the behavior Situations relies on to EdgeVector/lastdb, so it joins the app contract."
   benchmark-complete:
+    # One result for both legs. The nightly leg has continue-on-error, so the
+    # result of `operations` is the result of the stable leg.
     if: ${{ always() }}
     needs: [operations]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require the product operations
+      - name: Require the product operations on the stable LastDB
         env:
           RESULT: ${{ needs.operations.result }}
         run: test "$RESULT" = success

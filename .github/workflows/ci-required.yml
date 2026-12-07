@@ -2,6 +2,8 @@ name: ci-required
 
 # Gate of record: GitHub (EdgeVector/situations). The check job runs the portable
 # .lastgit/ci.sh gate body (shell syntax, install, typecheck, build; no tests). Brain: sop-migrate-repo-to-github.
+# The operations job runs the actual CLI on the stable LastDB release (the gate)
+# and on the newest nightly (a warning that does not block).
 on:
   pull_request:
     branches: [main]
@@ -32,10 +34,16 @@ jobs:
           FORCE_COLOR: "0"
         run: bash .lastgit/ci.sh
 
+  operations:
+    name: Product operations
+    permissions:
+      contents: read
+    uses: ./.github/workflows/product-operations.yml
+
   ci-required:
     name: ci-required
     if: ${{ always() }}
-    needs: [check]
+    needs: [check, operations]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every needed job to succeed

@@ -2,6 +2,7 @@
   "app_id": "situations",
   "version": "0.3.1",
   "source": "https://github.com/EdgeVector/situations.git",
+  "audience": "public",
   "metadata": {
     "display_name": "situations",
     "description": "Situations app over LastDB: one short page per project with a headline of current P0s, P1s and notes, and per-area detail for agents.",

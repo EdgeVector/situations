@@ -44,25 +44,33 @@ def cloud_off(node, output, phase):
 def release_node(Node, channel, expected_version):
     """The lastdb helper Node for a released daemon, stable or nightly.
 
-    The helper expects a `bench-<revision>` CI build stamp in /api/version. A
-    release reports its own version: `<core>` for a stable and
-    `<core>-nightly.<date>.g<oid9>` for a nightly. So only that one refusal is
-    accepted while the daemon is alive, then the version is checked here.
+    Older Node helpers expect a `bench-<revision>` CI build stamp in /api/version,
+    while newer ones accept `version_marker`. A release reports its own version:
+    `<core>` for a stable and `<core>-nightly.<date>.g<oid9>` for a nightly.
+    Verify the release format, set `version_marker` when present, and tolerate
+    only the live-daemon version-marker mismatch before checking version.json.
     """
     class ReleaseNode(Node):
-        def start(self):
-            try:
-                super().start()
-            except RuntimeError as error:
-                if ("differs from the selected revision" not in str(error)
-                        or self.process is None or self.process.poll() is not None):
-                    raise
-            version = json.dumps(json.loads((self.output / "version.json").read_text()))
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
             if channel == "nightly":
                 named = "-nightly." in expected_version and expected_version.endswith(f".g{self.revision[:9]}")
             else:
                 named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
-            require(named and expected_version in version,
+            require(named, f"The daemon is not the {channel} release of the selected revision")
+            if hasattr(self, "version_marker"):
+                self.version_marker = expected_version
+
+        def start(self):
+            try:
+                super().start()
+            except RuntimeError as error:
+                if (("differs from the selected revision" not in str(error)
+                     and "Daemon identity mismatch" not in str(error))
+                        or self.process is None or self.process.poll() is not None):
+                    raise
+            version = json.dumps(json.loads((self.output / "version.json").read_text()))
+            require(expected_version in version,
                     f"The daemon is not the {channel} release of the selected revision")
     return ReleaseNode
 

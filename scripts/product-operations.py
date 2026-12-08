@@ -146,8 +146,8 @@ def operations(args, node, output):
     text = cli.run("brief-text", ["brief", "--repo", "EdgeVector/lastdb"], read_json=False)
     require("Primary refuses writes" in text and "== lastdb, sharing ==" in text and "Do not upgrade." in text,
             "The text headline differs")
-    unmapped = cli.run("brief-unmapped", ["brief", "--repo", "EdgeVector/website", "--json"])
-    require(unmapped["unmapped_repo"] == "EdgeVector/website" and unmapped["area_items"] == [],
+    unmapped = cli.run("brief-unmapped", ["brief", "--repo", "example/unmapped-repo", "--json"])
+    require(unmapped["unmapped_repo"] == "example/unmapped-repo" and unmapped["area_items"] == [],
             "An unmapped repo is not reported")
 
     cli.run("edit", ["edit", "share-p1", "--title", "Stale share permissions after relaunch", "--json"])

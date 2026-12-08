@@ -18,6 +18,7 @@ const manifest = {
   app_id: OWNER_APP_ID,
   version: pkg.version,
   source: "https://github.com/EdgeVector/situations.git",
+  audience: "public",
   metadata: {
     display_name: "situations",
     description: pkg.description,

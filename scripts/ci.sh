@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# LastGit merge gate for situations (public OSS dual-home).
+# Merge gate for situations.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shopt -s nullglob 2>/dev/null || true
 
 echo "== shell syntax =="
-for f in .lastgit/*.sh bin/* scripts/*.sh; do
+for f in bin/* scripts/*.sh; do
   [ -e "$f" ] || continue
   case "$f" in
     *.sh|bin/situations|bin/fsituations)
@@ -47,4 +47,4 @@ echo "== cli smoke (no node) =="
 bun src/cli.ts --help >/dev/null
 test "$(bun src/cli.ts version)" = "$want_version"
 
-echo "lastgit ci gate PASSED"
+echo "ci gate PASSED"

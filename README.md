@@ -56,7 +56,7 @@ from it with `bun scripts/manifest.ts`):
 ## Development
 
 Work in a worktree from the portal (`./bin/wt start <branch>`). CI runs
-`.lastgit/ci.sh` (syntax, install, typecheck, build, manifest check) and
+`scripts/ci.sh` (syntax, install, typecheck, build, manifest check) and
 `product-operations.yml`, which runs the real CLI on a fresh node of a released
 LastDB: the newest stable is the gate, and the newest nightly is a warning that
 does not block.

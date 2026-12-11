@@ -27,7 +27,6 @@ export type SchemaDefinition = {
   field_descriptions: Record<string, string>;
   field_versions: Record<string, number>;
   field_classifications: Record<string, string[]>;
-  field_data_classifications: Record<string, { sensitivity_level: number; data_domain: string }>;
 };
 
 /** Canonical field names. Code reads and writes records with these names. */
@@ -88,7 +87,6 @@ function schema(
     field_descriptions: by((field) => field.description),
     field_versions: by(() => 1),
     field_classifications: by(() => ["no_index", "metadata"]),
-    field_data_classifications: by(() => ({ sensitivity_level: 0, data_domain: "general" })),
   };
 }
 

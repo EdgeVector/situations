@@ -1,5 +1,11 @@
 # situations
 
+**One short page per project of what is happening right now (current P0s, P1s and notes), for people and agents.**
+
+A [LastDB](https://lastdb.com) app. LastDB lets you build collaborative apps without running infrastructure.
+
+[All apps](https://lastdb.com/apps) · [Install LastDB](https://lastdb.com/docs/install) · [Build an app](https://lastdb.com/developer)
+
 One short page per project that says what is going on right now, for the
 people and the AI agents working on it.
 
@@ -61,3 +67,11 @@ Work in a worktree from the portal (`./bin/wt start <branch>`). CI runs
 LastDB: the newest stable is the gate, and the newest nightly is a warning that
 does not block.
 There are no tests.
+
+## Contributing
+
+Open issues and pull requests in this repository. LastDB's
+[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
+and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
+apply here too. Ask questions in
+[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).

@@ -18,7 +18,7 @@
     "manifest": "bun scripts/manifest.ts"
   },
   "dependencies": {
-    "@lastdb/app-sdk": "0.28.0"
+    "@lastdb/app-sdk": "0.29.1"
   },
   "lastdb": {
     "minApiVersion": 51

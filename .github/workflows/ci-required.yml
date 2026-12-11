@@ -1,7 +1,7 @@
 name: ci-required
 
 # Gate of record: GitHub (EdgeVector/situations). The check job runs the portable
-# scripts/ci.sh gate body (shell syntax, install, typecheck, build; no tests). Brain: sop-migrate-repo-to-github.
+# scripts/ci.sh gate body (shell syntax, install, typecheck, build; no tests).
 # The operations job runs the actual CLI on the stable LastDB release (the gate)
 # and on the newest nightly (a warning that does not block).
 on:

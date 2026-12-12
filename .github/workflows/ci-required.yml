@@ -46,7 +46,7 @@ jobs:
     permissions:
       contents: read
     # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
-    continue-on-error: true
+    # continue-on-error is not allowed on a job that calls a reusable workflow.
     uses: ./.github/workflows/product-operations.yml
 
   ci-required:

@@ -108,4 +108,5 @@ jobs:
       - name: Record the product operations result
         env:
           RESULT: ${{ needs.operations.result }}
-        run: echo "product operations result: $RESULT"
+        run: |
+          echo "product operations result: ${RESULT}"

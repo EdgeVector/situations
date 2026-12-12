@@ -4,11 +4,12 @@
 The workflow picks the release: the newest stable (the gate) or the newest
 nightly (a warning).
 
-The node starts on its own CI-owned home with cloud sync off. The harness places
-the two schemas from lastdb-app.json, registers the app with its declared
-access, and runs `bun src/cli.ts` on the app socket exactly as the launcher
-does (LASTDB_SOCKET_PATH + LASTDB_APP). It checks the headline, the area view,
-review expiry, the 10-line limit, edits across a flush and reopen, close, and
+`lastdb dev up` starts the node on a fresh session home with no LastDB Cloud
+connection. `lastdb dev install` places the two schemas from lastdb-app.json and
+registers the app with its declared access, as the installer does, and
+`lastdb dev exec --as-app situations` runs `bun src/cli.ts` on the app socket
+exactly as the launcher does. It checks the headline, the area view, review
+expiry, the 10-line limit, edits across a flushed stop and reopen, close, and
 that an app without a grant is refused. It also prepares (does not publish) the
 unsigned registry declarations from the manifest.
 """
@@ -33,65 +34,92 @@ def save(path, value):
     path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
 
 
-def cloud_off(node, output, phase):
-    status = node.call("/api/status")[0]["status"]["cloud_sync"]
-    require(status.get("connected") is False and status.get("captures_accepted") is False
-            and status.get("databases") == {} and status.get("environment") is None,
-            "The CI node did not confirm that cloud sync stays OFF")
-    save(output / f"cloud-off-{phase}.json", status)
+class DevNode:
+    """The CI node: one `lastdb dev` session of the candidate checkout, with one node, `owner`.
 
-
-def release_node(Node, channel, expected_version):
-    """The lastdb helper Node for a released daemon, stable or nightly.
-
-    Older Node helpers expect a `bench-<revision>` CI build stamp in /api/version,
-    while newer ones accept `version_marker`. A release reports its own version:
-    `<core>` for a stable and `<core>-nightly.<date>.g<oid9>` for a nightly.
-    Verify the release format, set `version_marker` when present, and tolerate
-    only the live-daemon version-marker mismatch before checking version.json.
+    Every `lastdb dev` command runs in the candidate checkout, which names the session.
+    The commands get only PATH, LANG and HOME, so no runner token reaches the node or the app.
     """
-    class ReleaseNode(Node):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            if channel == "nightly":
-                named = "-nightly." in expected_version and expected_version.endswith(f".g{self.revision[:9]}")
-            else:
-                named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
-            require(named, f"The daemon is not the {channel} release of the selected revision")
-            if hasattr(self, "version_marker"):
-                self.version_marker = expected_version
 
-        def start(self):
-            try:
-                super().start()
-            except RuntimeError as error:
-                if (("differs from the selected revision" not in str(error)
-                     and "Daemon identity mismatch" not in str(error))
-                        or self.process is None or self.process.poll() is not None):
-                    raise
-            version = json.dumps(json.loads((self.output / "version.json").read_text()))
-            require(expected_version in version,
-                    f"The daemon is not the {channel} release of the selected revision")
-    return ReleaseNode
+    def __init__(self, args, output):
+        self.lastdb, self.cwd, self.output = str(args.lastdb), args.candidate, output
+        self.env = {key: os.environ[key] for key in ("PATH", "LANG", "HOME") if key in os.environ}
+
+    def dev(self, *arguments, json_out=False, timeout=300):
+        result = subprocess.run([self.lastdb, "dev", *arguments], cwd=self.cwd, env=self.env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True,
+                                timeout=timeout, check=True)
+        return json.loads(result.stdout) if json_out else result.stdout
+
+    def report(self):
+        """The owner row of `lastdb dev status`: home, owner and app sockets, build, readiness."""
+        rows = self.dev("status", "--json", json_out=True)["nodes"]
+        require([row["name"] for row in rows] == ["owner"], "The dev session has another node set")
+        return rows[0]
+
+    def exec(self, *command, app=None, timeout=300, **options):
+        selector = ["--as-app", app] if app else []
+        return subprocess.run([self.lastdb, "dev", "exec", *selector, "owner", "--", *command],
+                              cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
+                              timeout=timeout, **options)
+
+
+def cloud_off(node, output, phase):
+    """The session node has no LastDB Cloud connection: `cloud_sync` of `lastdb status --json`.
+
+    A `lastdb dev` session gives its node a loopback relay of its own, so the node captures
+    writes for that local relay (`captures_accepted` is true). Nothing leaves the runner.
+    """
+    report = json.loads(node.exec("lastdb", "status", "--json", stdout=subprocess.PIPE,
+                                  text=True, check=True).stdout)
+    status = report["cloud_sync"]
+    save(output / f"cloud-off-{phase}.json", status)
+    require(status.get("connected") is False and status.get("environment") is None
+            and status.get("payment_hold") is False and status.get("last_error") is None,
+            "The CI node did not confirm that it has no LastDB Cloud connection")
+
+
+def node_version(node, output, channel, expected_version, revision):
+    """The node's version reply through the SDK, and proof that it is the selected release.
+
+    A release reports its own version: `<core>` for a stable and
+    `<core>-nightly.<date>.g<oid9>` for a nightly.
+    """
+    if channel == "nightly":
+        named = "-nightly." in expected_version and expected_version.endswith(f".g{revision[:9]}")
+    else:
+        named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
+    require(named, f"The daemon is not the {channel} release of the selected revision")
+    # The version route is an owner route: the app socket answers only registered app calls.
+    reply = json.loads(node.exec("bun", "scripts/node-version.ts",
+                                 stdout=subprocess.PIPE, text=True, check=True).stdout)
+    save(output / "version.json", reply)
+    require(expected_version in json.dumps(reply) and node.report()["build"] == reply["build"],
+            f"The daemon is not the {channel} release of the selected revision")
+    return reply
 
 
 class Cli:
-    def __init__(self, args, node, output):
+    def __init__(self, args, node, output, scratch):
         self.args, self.node, self.output = args, node, output
-        self.scratch = node.root / "cli-home"
+        self.scratch = scratch
         self.scratch.mkdir(mode=0o700)
         self.timings = []
 
     def run(self, phase, arguments, *, app="situations", expect=0, read_json=True):
-        env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
-        env.update(HOME=str(self.scratch), TMPDIR=str(self.scratch),
-                   LASTDB_SOCKET_PATH=str(self.node.home / "apps.sock"), LASTDB_APP=app,
-                   SITUATIONS_PROJECT=PROJECT)
+        command = ["env", f"HOME={self.scratch}", f"SITUATIONS_PROJECT={PROJECT}"]
+        if app == "situations":
+            # The launcher's environment: the app socket, LASTDB_APP and the app's own folder.
+            selector = "situations"
+        else:
+            # An app that was never installed: the same app socket under another app id.
+            selector = None
+            command += [f"LASTDB_SOCKET_PATH={self.node.report()['app_socket']}", f"LASTDB_APP={app}",
+                        f"TMPDIR={self.scratch}"]
+        command += ["bun", str(self.args.candidate / "src/cli.ts"), *arguments]
         started = time.monotonic()
         with (self.output / f"{phase}.stderr").open("w") as err:
-            result = subprocess.run(["bun", str(self.args.candidate / "src/cli.ts"), *arguments],
-                                    env=env, cwd=self.args.candidate, stdout=subprocess.PIPE,
-                                    stderr=err, text=True, timeout=300)
+            result = self.node.exec(*command, app=selector, stdout=subprocess.PIPE, stderr=err, text=True)
         elapsed = (time.monotonic() - started) * 1000
         self.timings.append((phase, arguments[0] if arguments else "brief", elapsed))
         (self.output / f"{phase}.stdout").write_text(result.stdout)
@@ -103,28 +131,25 @@ def slugs(rows):
     return [row["slug"] for row in rows]
 
 
-def declare(node, manifest):
-    for schema in manifest["schemas"]:
-        node.call("/api/apps/declare-schema", {"app_id": manifest["app_id"], "schema": schema})
-    node.call("/api/apps/register", {"app": "situations", "app_api_version": manifest["app_api_version"],
-                                     "access": manifest["access"]})
-    require((node.home / "apps.sock").exists(), "The node has no app socket")
-
-
-def reopen(node, output, phase):
-    flushed = node.call("/api/db/flush", method="POST")[0]
-    require(flushed.get("durable") is True, "The flush was not durable")
-    node.stop()
-    node.start()
+def reopen(node, output, phase, read_shutdown_receipt):
+    """Stop the node, require its own shutdown receipt of a successful flush, and start it again."""
+    home = Path(node.report()["home"])
+    before = read_shutdown_receipt(home)
+    node.dev("stop", "owner")
+    after = read_shutdown_receipt(home)
+    save(output / f"shutdown-{phase}.json", {"before": before, "after": after})
+    require(isinstance(after, dict) and after.get("flush_ok") is True and after != before,
+            "The stop did not leave a new successful flush receipt")
+    node.dev("start", "owner")
+    require(node.report()["ready"] is True, "The node is not ready after the reopen")
     cloud_off(node, output, phase)
 
 
-def operations(args, node, output):
+def operations(args, node, output, scratch, read_shutdown_receipt):
     manifest = json.loads((args.candidate / "lastdb-app.json").read_text())
     names = [schema["owner_app_id"] + "/" + schema["name"] for schema in manifest["schemas"]]
     require(manifest["access"] == {"read": names, "write": names, "extensions": []}, "The manifest access differs")
-    declare(node, manifest)
-    cli = Cli(args, node, output)
+    cli = Cli(args, node, output, scratch)
 
     empty = cli.run("empty", ["brief", "--json"])
     require(empty["headline"] == [] and empty["past_review"] == [] and empty["project"] == PROJECT,
@@ -161,7 +186,7 @@ def operations(args, node, output):
 
     cli.run("edit", ["edit", "share-p1", "--title", "Stale share permissions after relaunch", "--json"])
     cli.run("renew", ["renew", "old-p1", "--days", "3", "--json"])
-    reopen(node, output, "reopen")
+    reopen(node, output, "reopen", read_shutdown_receipt)
     after = cli.run("brief-reopen", ["brief", "--json"])
     titles = {row["slug"]: row["title"] for row in after["headline"]}
     require(titles.get("share-p1") == "Stale share permissions after relaunch" and "old-p1" in titles
@@ -184,27 +209,24 @@ def operations(args, node, output):
     return cli.timings
 
 
-def prepare_registry(args, node, output):
-    environment = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
-    api = node.call("/api/version")[0].get("app_api_version")
+def prepare_registry(args, node, output, version):
+    api = version.get("app_api_version")
     for channel in ("next", "stable"):
         declaration = output / f"registry-{channel}.json"
-        command = [str(args.daemon.with_name("lastdb")), "--data-dir", str(node.home), "app", "publish",
+        command = ["lastdb", "app", "publish",
                    "--manifest", str(args.candidate / "lastdb-app.json"), "--env", "dev",
                    "--channel", channel, "--prepare", str(declaration)]
         with (output / f"registry-{channel}.log").open("w") as stream:
-            subprocess.run(command, cwd=args.candidate, env=environment, stdout=stream, stderr=stream,
-                           check=True, timeout=180)
+            node.exec(*command, stdout=stream, stderr=stream, check=True, timeout=180)
         payload = json.loads(declaration.read_text())
         require(payload.get("app_id") == "situations" and payload.get("sha") == args.candidate_revision
                 and payload.get("api_version") == api and payload.get("channel") == channel,
                 "The prepared registry declaration does not bind this exact app and API")
     # The publish dry run also checks the install plan (prepare, links, probe), which --prepare does not.
-    dry = subprocess.run([str(args.daemon.with_name("lastdb")), "--data-dir", str(node.home), "app", "publish",
-                          "--manifest", str(args.candidate / "lastdb-app.json"), "--env", "dev",
-                          "--channel", "next", "--dry-run", "--json"],
-                         cwd=args.candidate, env=environment, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, text=True, timeout=180)
+    dry = node.exec("lastdb", "app", "publish",
+                    "--manifest", str(args.candidate / "lastdb-app.json"), "--env", "dev",
+                    "--channel", "next", "--dry-run", "--json",
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180)
     (output / "registry-dry-run.json").write_text(dry.stdout)
     (output / "registry-dry-run.stderr").write_text(dry.stderr)
     require(dry.returncode == 0 and json.loads(dry.stdout or "{}").get("ok") is not False,
@@ -213,7 +235,7 @@ def prepare_registry(args, node, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("candidate", "daemon", "lastdb-source", "output"):
+    for name in ("candidate", "lastdb", "lastdb-source", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("candidate-revision", "daemon-revision", "daemon-version"):
         parser.add_argument("--" + name, required=True)
@@ -225,32 +247,35 @@ def main():
     runner = Path(os.environ["RUNNER_TEMP"]).resolve()
     require(not args.output.exists() and args.output.parent.resolve().is_relative_to(runner), "A fresh runner output path is required")
     args.output.mkdir(mode=0o700)
-    sys.path.insert(0, str(args.lastdb_source / "scripts/benchmarks"))
-    from node import Node
+    # The shutdown receipt reader of the release's own source, so the reader and daemon match.
+    sys.path.insert(0, str(args.lastdb_source / "scripts"))
+    from harness import read_shutdown_receipt
 
-    node = release_node(Node, args.daemon_channel, args.daemon_version)(
-        args.daemon, args.daemon_revision, args.output, temporary_directory=runner,
-        environment={"LASTDB_SELF_METRICS_TO_DB": "false", "LASTDB_BYTE_BACKUP_V2_ENABLED": "false",
-                     "LASTDB_TTL_SWEEP": "0"})
-    node.socket = node.home / "owner.sock"
+    node = DevNode(args, args.output)
+    node.dev("down", "--delete")
     try:
-        node.start()
+        session = node.dev("up", "--json", json_out=True)
+        save(args.output / "session.json", session)
+        require(session["action"] == "created", "The dev session is not fresh")
         cloud_off(node, args.output, "start")
-        timings = operations(args, node, args.output)
-        prepare_registry(args, node, args.output)
+        # The installer's steps for a checkout: place the schemas, register the declared access.
+        node.dev("install", "owner", str(args.candidate))
+        version = node_version(node, args.output, args.daemon_channel, args.daemon_version, args.daemon_revision)
+        timings = operations(args, node, args.output, runner / "situations-cli-home", read_shutdown_receipt)
+        prepare_registry(args, node, args.output, version)
     finally:
-        node.close()
-    require(not node.root.exists(), "The CI node did not remove its owned home")
+        node.dev("down", "--delete")
+    require(not Path(session["directory"]).exists(), "The CI node did not remove its session")
 
     by_command = {}
     for _, command, ms in timings:
         by_command.setdefault(command, []).append(ms)
     lines = ["## Situations product operations", "",
-             f"App `{args.candidate_revision}` on LastDB {args.daemon_channel} `{args.daemon_version}` (`{args.daemon_revision}`), fresh home, cloud sync off.",
+             f"App `{args.candidate_revision}` on LastDB {args.daemon_channel} `{args.daemon_version}` (`{args.daemon_revision}`), fresh `lastdb dev` session, no LastDB Cloud connection.",
              "The actual CLI ran on the app socket with only its declared access. Passed: empty page, add, duplicate refusal,",
-             "repo areas, headline, area detail, past review, edit and renew across a flush and reopen, close,",
+             "repo areas, headline, area detail, past review, edit and renew across a flushed stop and reopen, close,",
              "the 10-line limit, an ungranted app refused, and unsigned next/stable registry preparation.", "",
-             "| Command | Runs | Median ms (includes bun start) |", "|---|---:|---:|"]
+             "| Command | Runs | Median ms (includes `lastdb dev exec` and bun start) |", "|---|---:|---:|"]
     for command, values in sorted(by_command.items()):
         values.sort()
         lines.append(f"| {command} | {len(values)} | {values[len(values) // 2]:.0f} |")

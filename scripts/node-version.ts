@@ -1,9 +1,9 @@
 /**
- * Print the version reply of the node this process is launched against, as JSON.
- * Product-operations CI runs it with `lastdb dev exec --as-app situations owner`,
- * so the SDK reaches the node through the launcher's socket (`LASTDB_SOCKET_PATH`).
+ * Print the version reply of the node, as JSON.
+ * Product-operations CI runs it with `lastdb dev exec owner`, so the SDK reaches
+ * the node through the socket that command names (`LASTDB_SOCKET_PATH`).
  */
 import { LastDbClient } from "@lastdb/app-sdk";
 
-const reply = await new LastDbClient({ clientName: "situations" }).version();
+const reply = await new LastDbClient({ clientName: "situations-ci" }).version();
 console.log(JSON.stringify(reply));

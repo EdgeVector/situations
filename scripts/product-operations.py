@@ -90,7 +90,8 @@ def node_version(node, output, channel, expected_version, revision):
     else:
         named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
     require(named, f"The daemon is not the {channel} release of the selected revision")
-    reply = json.loads(node.exec("bun", "scripts/node-version.ts", app="situations",
+    # The version route is an owner route: the app socket answers only registered app calls.
+    reply = json.loads(node.exec("bun", "scripts/node-version.ts",
                                  stdout=subprocess.PIPE, text=True, check=True).stdout)
     save(output / "version.json", reply)
     require(expected_version in json.dumps(reply) and node.report()["build"] == reply["build"],

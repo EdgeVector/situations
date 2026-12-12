@@ -65,14 +65,18 @@ class DevNode:
 
 
 def cloud_off(node, output, phase):
-    """The session node has no LastDB Cloud connection: `cloud_sync` of `lastdb status --json`."""
+    """The session node has no LastDB Cloud connection: `cloud_sync` of `lastdb status --json`.
+
+    A `lastdb dev` session gives its node a loopback relay of its own, so the node captures
+    writes for that local relay (`captures_accepted` is true). Nothing leaves the runner.
+    """
     report = json.loads(node.exec("lastdb", "status", "--json", stdout=subprocess.PIPE,
                                   text=True, check=True).stdout)
     status = report["cloud_sync"]
     save(output / f"cloud-off-{phase}.json", status)
-    require(status.get("connected") is False and status.get("captures_accepted") is False
-            and status.get("databases") == {} and status.get("environment") is None,
-            "The CI node did not confirm that cloud sync stays OFF")
+    require(status.get("connected") is False and status.get("environment") is None
+            and status.get("payment_hold") is False and status.get("last_error") is None,
+            "The CI node did not confirm that it has no LastDB Cloud connection")
 
 
 def node_version(node, output, channel, expected_version, revision):
@@ -266,7 +270,7 @@ def main():
     for _, command, ms in timings:
         by_command.setdefault(command, []).append(ms)
     lines = ["## Situations product operations", "",
-             f"App `{args.candidate_revision}` on LastDB {args.daemon_channel} `{args.daemon_version}` (`{args.daemon_revision}`), fresh `lastdb dev` session, cloud sync off.",
+             f"App `{args.candidate_revision}` on LastDB {args.daemon_channel} `{args.daemon_version}` (`{args.daemon_revision}`), fresh `lastdb dev` session, no LastDB Cloud connection.",
              "The actual CLI ran on the app socket with only its declared access. Passed: empty page, add, duplicate refusal,",
              "repo areas, headline, area detail, past review, edit and renew across a flushed stop and reopen, close,",
              "the 10-line limit, an ungranted app refused, and unsigned next/stable registry preparation.", "",

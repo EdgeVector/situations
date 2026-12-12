@@ -64,8 +64,9 @@ from it with `bun scripts/manifest.ts`):
 Work in a worktree from the portal (`./bin/wt start <branch>`). CI runs
 `scripts/ci.sh` (syntax, install, typecheck, build, manifest check) and
 `product-operations.yml`, which runs the real CLI on a fresh node of a released
-LastDB: the newest stable is the gate, and the newest nightly is a warning that
-does not block.
+LastDB: the newest stable and the newest nightly both run. The stable lane is
+advisory until a stable LastDB with app API 2 ships, and the nightly is a
+warning. Neither blocks.
 There are no tests.
 
 ## Contributing

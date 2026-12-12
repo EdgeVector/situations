@@ -4,10 +4,11 @@ name: Situations product operations
 # what it measured in the job summary.
 #
 # Which LastDB (2026-12-07): LastDB keeps the app contract and proves it on
-# every build. This app proves itself on a released LastDB, here. The stable
-# release is the gate: ci-required calls this workflow and needs it. The newest
-# nightly runs the same commands as a warning: a failure there does not fail the
-# run. This app does not build LastDB and has no scheduled run for LastDB changes.
+# every build. This app proves itself on a released LastDB, here.
+# Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+# ci-required calls this workflow and does not need it until then. The newest
+# nightly runs the same commands as a warning. A failure of either lane does not
+# fail the run. This app does not build LastDB and has no scheduled run for LastDB changes.
 on:
   workflow_call:
   workflow_dispatch:
@@ -22,8 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         lastdb: [stable, nightly]
-    # The stable LastDB is the gate. The nightly is a warning.
-    continue-on-error: ${{ matrix.lastdb == 'nightly' }}
+    # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+    # The nightly was already a warning. Either leg failing does not fail this workflow.
+    continue-on-error: true
     # LastDB releases only the Apple silicon build.
     runs-on: macos-15
     timeout-minutes: 15
@@ -96,13 +98,15 @@ jobs:
         run: |
           echo "::warning title=LastDB nightly::Situations does not pass on the newest LastDB nightly. This does not block. If the stable job passes, report the behavior Situations relies on to EdgeVector/lastdb, so it joins the app contract."
   benchmark-complete:
-    # One result for both legs. The nightly leg has continue-on-error, so the
-    # result of `operations` is the result of the stable leg.
+    # Both legs have continue-on-error, so this must not turn a stable failure
+    # back into a workflow failure. The lanes still run.
+    # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
     if: ${{ always() }}
     needs: [operations]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require the product operations on the stable LastDB
+      - name: Record the product operations result
         env:
           RESULT: ${{ needs.operations.result }}
-        run: test "$RESULT" = success
+        run: |
+          echo "product operations result: ${RESULT}"

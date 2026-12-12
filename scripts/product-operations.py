@@ -106,12 +106,13 @@ def slugs(rows):
 def declare(node, manifest):
     for schema in manifest["schemas"]:
         node.call("/api/apps/declare-schema", {"app_id": manifest["app_id"], "schema": schema})
-    node.call("/api/apps/register", {"app": "situations", "access": manifest["access"]})
+    node.call("/api/apps/register", {"app": "situations", "app_api_version": manifest["app_api_version"],
+                                     "access": manifest["access"]})
     require((node.home / "apps.sock").exists(), "The node has no app socket")
 
 
 def reopen(node, output, phase):
-    flushed = node.call("/api/db/flush", {})[0]
+    flushed = node.call("/api/db/flush", method="POST")[0]
     require(flushed.get("durable") is True, "The flush was not durable")
     node.stop()
     node.start()
@@ -231,7 +232,7 @@ def main():
         args.daemon, args.daemon_revision, args.output, temporary_directory=runner,
         environment={"LASTDB_SELF_METRICS_TO_DB": "false", "LASTDB_BYTE_BACKUP_V2_ENABLED": "false",
                      "LASTDB_TTL_SWEEP": "0"})
-    node.socket = node.home / "folddb.sock"
+    node.socket = node.home / "owner.sock"
     try:
         node.start()
         cloud_off(node, args.output, "start")

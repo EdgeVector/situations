@@ -20,14 +20,12 @@ export type SchemaDefinition = {
   schema_type: "Hash" | "HashRange";
   record_keys: {
     primary: { kind: "hash" } | { kind: "hash_range"; range_type: "String" };
-    alternates: Record<string, never>;
   };
   fields: string[];
   field_types: Record<string, FieldType>;
   field_descriptions: Record<string, string>;
   field_versions: Record<string, number>;
   field_classifications: Record<string, string[]>;
-  field_data_classifications: Record<string, { sensitivity_level: number; data_domain: string }>;
 };
 
 /** Canonical field names. Code reads and writes records with these names. */
@@ -81,14 +79,12 @@ function schema(
     schema_type: kind,
     record_keys: {
       primary: kind === "Hash" ? { kind: "hash" } : { kind: "hash_range", range_type: "String" },
-      alternates: {},
     },
     fields: fields.map((field) => field.name),
     field_types: by((field) => field.type),
     field_descriptions: by((field) => field.description),
     field_versions: by(() => 1),
     field_classifications: by(() => ["no_index", "metadata"]),
-    field_data_classifications: by(() => ({ sensitivity_level: 0, data_domain: "general" })),
   };
 }
 

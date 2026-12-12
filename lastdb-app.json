@@ -1,6 +1,7 @@
 {
   "app_id": "situations",
-  "version": "0.3.1",
+  "version": "0.4.0",
+  "app_api_version": 2,
   "source": "https://github.com/EdgeVector/situations.git",
   "audience": "public",
   "metadata": {
@@ -68,8 +69,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "situation_project_name",
@@ -162,48 +162,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "situation_project_name": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_level": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_area_names": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_owner_name": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_detail_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_review_by_date": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_item_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       }
     },
     {
@@ -215,8 +173,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "situation_project_name",
@@ -251,20 +208,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "situation_project_name": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_project_repo_areas_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "situation_project_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       }
     }
   ]

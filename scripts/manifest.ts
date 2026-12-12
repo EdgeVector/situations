@@ -17,6 +17,8 @@ const names = SCHEMAS.map((schema) => `${OWNER_APP_ID}/${schema.name}`);
 const manifest = {
   app_id: OWNER_APP_ID,
   version: pkg.version,
+  // The one app API version LastDB binds; any other value is refused with version_mismatch.
+  app_api_version: 2,
   source: "https://github.com/EdgeVector/situations.git",
   audience: "public",
   metadata: {

@@ -69,8 +69,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "situation_project_name",
@@ -174,8 +173,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "situation_project_name",

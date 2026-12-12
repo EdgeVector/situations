@@ -36,7 +36,14 @@ jq -e --arg version "$want_version" '
   ([.schemas[] | "\(.owner_app_id)/\(.name)"]) as $names
   | .app_id == "situations" and .version == $version and .dependencies == {}
   and (.schemas | length == 2)
-  and (.schemas | all(.record_keys.alternates == {} and (has("field_keys") | not)))
+  and (.schemas | all(
+      (.record_keys | keys == ["primary"])
+      and (has("field_keys") | not)
+      and (
+        (.schema_type == "Hash" and .record_keys.primary == {"kind": "hash"})
+        or (.schema_type == "HashRange" and .record_keys.primary == {"kind": "hash_range", "range_type": "String"})
+      )
+    ))
   and .access == {"read": $names, "write": $names, "extensions": []}
 ' lastdb-app.json >/dev/null || {
   echo "lastdb-app.json: wrong version, access, dependencies, or schema keys" >&2

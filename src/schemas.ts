@@ -20,7 +20,6 @@ export type SchemaDefinition = {
   schema_type: "Hash" | "HashRange";
   record_keys: {
     primary: { kind: "hash" } | { kind: "hash_range"; range_type: "String" };
-    alternates: Record<string, never>;
   };
   fields: string[];
   field_types: Record<string, FieldType>;
@@ -80,7 +79,6 @@ function schema(
     schema_type: kind,
     record_keys: {
       primary: kind === "Hash" ? { kind: "hash" } : { kind: "hash_range", range_type: "String" },
-      alternates: {},
     },
     fields: fields.map((field) => field.name),
     field_types: by((field) => field.type),

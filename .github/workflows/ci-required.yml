@@ -3,7 +3,7 @@ name: ci-required
 # Gate of record: GitHub (EdgeVector/situations). The check job runs the portable
 # scripts/ci.sh gate body (shell syntax, install, typecheck, build; no tests).
 # The operations job still runs the actual CLI on the stable LastDB release and
-# on the newest nightly. Stable lane advisory until a stable LastDB with app API 2
+# on the newest nightly. Stable lane advisory until a stable LastDB with app API 3
 # ships; re-require it after that release. The nightly was already a warning.
 on:
   pull_request:
@@ -29,11 +29,11 @@ jobs:
         with:
           persist-credentials: false
       - name: App CI rules
-        uses: EdgeVector/.github/app-ci-rules@734e980c9c181345aa63fcbdaa8239e70136d1a3
+        uses: EdgeVector/.github/app-ci-rules@a8f003dbf8c78e56dfa5801ea0435be74965c5dc
         with:
           fail-on-findings: "true"
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a
+        uses: EdgeVector/.github/repo-layer-check@a8f003dbf8c78e56dfa5801ea0435be74965c5dc
         with:
           fail-on-findings: "true"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -47,14 +47,14 @@ jobs:
     name: Product operations
     permissions:
       contents: read
-    # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+    # Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release.
     # continue-on-error is not allowed on a job that calls a reusable workflow.
     uses: ./.github/workflows/product-operations.yml
 
   ci-required:
     name: ci-required
     if: ${{ always() }}
-    # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+    # Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release.
     needs: [check]
     runs-on: ubuntu-24.04
     steps:

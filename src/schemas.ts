@@ -14,7 +14,6 @@ type Field = { name: string; type: FieldType; description: string };
 
 export type SchemaDefinition = {
   name: string;
-  owner_app_id: string;
   descriptive_name: string;
   purpose_statement: string;
   schema_type: "Hash" | "HashRange";
@@ -73,7 +72,6 @@ function schema(
   const by = <T>(value: (field: Field) => T) => Object.fromEntries(fields.map((field) => [field.name, value(field)]));
   return {
     name,
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: descriptive,
     purpose_statement: purpose,
     schema_type: kind,

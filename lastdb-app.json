@@ -1,7 +1,7 @@
 {
   "app_id": "situations",
-  "version": "0.6.0",
-  "app_api_version": 3,
+  "version": "0.7.0",
+  "app_api_version": 5,
   "source": "https://github.com/EdgeVector/situations.git",
   "audience": "public",
   "metadata": {

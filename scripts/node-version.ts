@@ -1,5 +1,5 @@
 /**
- * Print the app version reply of the node (`GET /v1/version`), as JSON. A node
+ * Print the app version reply of the node (`GET /app/version`), as JSON. A node
  * that serves another app API version than the SDK is refused.
  * Product-operations CI runs it with `lastdb dev exec owner`, so the SDK reaches
  * the node through the socket that command names (`LASTDB_SOCKET_PATH`).

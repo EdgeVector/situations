@@ -5,7 +5,7 @@
     "": {
       "name": "situations",
       "dependencies": {
-        "@lastdb/app-sdk": "3.0.0",
+        "@lastdb/app-sdk": "5.1.0",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -14,7 +14,7 @@
     },
   },
   "packages": {
-    "@lastdb/app-sdk": ["@lastdb/app-sdk@3.0.0", "", {}, "sha512-zEDdMSVp+607zVYYGM6NxeTp2AFZYeDNHmcY8hCJ2VZ4EXmtfQpdigR7ZD/kxUYzY0hCZuKXSKyXiTyD4ybUIg=="],
+    "@lastdb/app-sdk": ["@lastdb/app-sdk@5.1.0", "", {}, "sha512-8bULGRaU3LkfpflGsmGOUuyk3XvA81uhy1Jr1wZX0qDZscq+Be0rqGW+ug8yRhRBKsFDn1rDH1utZmj6nYMJwQ=="],
 
     "@types/bun": ["@types/bun@1.3.14", "", { "dependencies": { "bun-types": "1.3.14" } }, "sha512-h1hFqFVcvAvD9j9K7ZW7vd82aSA+rTdznZa+5bwvCwqSB1jmmfLcbIWhOLx1/+boy/xmjgCs/OMUL8hRJSmnPw=="],
 

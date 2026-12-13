@@ -36,7 +36,7 @@ jq -e --arg version "$want_version" '
   .app_id as $app
   | ([.schemas[] | "\($app)/\(.name)"]) as $names
   | .app_id == "situations" and .version == $version and .dependencies == {}
-  and .app_api_version == 3
+  and .app_api_version == 5
   and (.schemas | length == 2)
   and (.schemas | all((has("owner_app_id") or has("identity_hash") or has("identity_hash_algo_version")) | not))
   and (.schemas | all(

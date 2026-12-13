@@ -1,5 +1,5 @@
 /**
- * Reads and writes for one project. A page read is one `/v1/read` request that
+ * Reads and writes for one project. A page read is one `/app/read` request that
  * carries two reads: every item under the project hash, and the project
  * settings record. Each change writes one record against the revision it read.
  */

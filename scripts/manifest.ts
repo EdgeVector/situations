@@ -4,6 +4,7 @@
  *   bun scripts/manifest.ts           write the file
  *   bun scripts/manifest.ts --check   exit 1 when the committed file differs
  */
+import { LASTDB_APP_API_VERSION } from "@lastdb/app-sdk";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,7 +19,7 @@ const manifest = {
   app_id: OWNER_APP_ID,
   version: pkg.version,
   // The one app API version LastDB binds; any other value is refused with version_mismatch.
-  app_api_version: 3,
+  app_api_version: LASTDB_APP_API_VERSION,
   source: "https://github.com/EdgeVector/situations.git",
   audience: "public",
   metadata: {

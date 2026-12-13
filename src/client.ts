@@ -35,9 +35,9 @@ export class FsituationsError extends Error {
 }
 
 export type NodeClient = {
-  /** `POST /v1/read`. */
+  /** `POST /app/read`. */
   read(request: ReadRequest): Promise<ReadReply>;
-  /** `POST /v1/write`: every op commits in one request, checked against the read revision. */
+  /** `POST /app/write`: every op commits in one request, checked against the read revision. */
   mutateBatch(ops: BatchMutationOp[]): Promise<void>;
 };
 
@@ -69,8 +69,8 @@ export function newNodeClient(opts: { verbose?: Verbose; timeoutMs?: number; soc
   }
 
   return {
-    read: (request) => traced("POST /v1/read", () => db.read(request)),
-    mutateBatch: (ops) => (ops.length ? traced("POST /v1/write", () => writeRecords(db, ops)) : Promise.resolve()),
+    read: (request) => traced("POST /app/read", () => db.read(request)),
+    mutateBatch: (ops) => (ops.length ? traced("POST /app/write", () => writeRecords(db, ops)) : Promise.resolve()),
   };
 }
 

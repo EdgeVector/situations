@@ -18,7 +18,7 @@ const manifest = {
   app_id: OWNER_APP_ID,
   version: pkg.version,
   // The one app API version LastDB binds; any other value is refused with version_mismatch.
-  app_api_version: 2,
+  app_api_version: 3,
   source: "https://github.com/EdgeVector/situations.git",
   audience: "public",
   metadata: {

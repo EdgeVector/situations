@@ -65,7 +65,7 @@ Work in a worktree from the portal (`./bin/wt start <branch>`). CI runs
 `scripts/ci.sh` (syntax, install, typecheck, build, manifest check) and
 `product-operations.yml`, which runs the real CLI on a fresh node of a released
 LastDB: the newest stable and the newest nightly both run. The stable lane is
-advisory until a stable LastDB with app API 2 ships, and the nightly is a
+advisory until a stable LastDB with app API 3 ships, and the nightly is a
 warning. Neither blocks.
 There are no tests.
 

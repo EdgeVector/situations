@@ -1,6 +1,6 @@
 {
   "name": "situations",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Situations app over LastDB: one short page per project with a headline of current P0s, P1s and notes, and per-area detail for agents.",
   "private": true,
   "license": "Apache-2.0",
@@ -18,7 +18,7 @@
     "manifest": "bun scripts/manifest.ts"
   },
   "dependencies": {
-    "@lastdb/app-sdk": "2.0.3"
+    "@lastdb/app-sdk": "3.0.0"
   },
   "devDependencies": {
     "@types/bun": "latest",

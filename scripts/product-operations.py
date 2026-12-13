@@ -90,7 +90,7 @@ def node_version(node, output, channel, expected_version, revision):
     else:
         named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
     require(named, f"The daemon is not the {channel} release of the selected revision")
-    # The version route is an owner route: the app socket answers only registered app calls.
+    # GET /v1/version through the SDK's checkVersion: a node on another app API version is refused here.
     reply = json.loads(node.exec("bun", "scripts/node-version.ts",
                                  stdout=subprocess.PIPE, text=True, check=True).stdout)
     save(output / "version.json", reply)
@@ -108,14 +108,10 @@ class Cli:
 
     def run(self, phase, arguments, *, app="situations", expect=0, read_json=True):
         command = ["env", f"HOME={self.scratch}", f"SITUATIONS_PROJECT={PROJECT}"]
-        if app == "situations":
-            # The launcher's environment: the app socket, LASTDB_APP and the app's own folder.
-            selector = "situations"
-        else:
-            # An app that was never installed: the same app socket under another app id.
-            selector = None
-            command += [f"LASTDB_SOCKET_PATH={self.node.report()['app_socket']}", f"LASTDB_APP={app}",
-                        f"TMPDIR={self.scratch}"]
+        # The launcher's environment: the app socket and the app's own folder. The node takes the app
+        # from the socket the launcher binds, not from LASTDB_APP, so the refusal of an app without a
+        # grant is asked of the launcher: an app id that is not installed gets no socket.
+        selector = app
         command += ["bun", str(self.args.candidate / "src/cli.ts"), *arguments]
         started = time.monotonic()
         with (self.output / f"{phase}.stderr").open("w") as err:
@@ -147,7 +143,7 @@ def reopen(node, output, phase, read_shutdown_receipt):
 
 def operations(args, node, output, scratch, read_shutdown_receipt):
     manifest = json.loads((args.candidate / "lastdb-app.json").read_text())
-    names = [schema["owner_app_id"] + "/" + schema["name"] for schema in manifest["schemas"]]
+    names = [manifest["app_id"] + "/" + schema["name"] for schema in manifest["schemas"]]
     require(manifest["access"] == {"read": names, "write": names, "extensions": []}, "The manifest access differs")
     cli = Cli(args, node, output, scratch)
 
@@ -159,7 +155,7 @@ def operations(args, node, output, scratch, read_shutdown_receipt):
                        "--owner", "Tom", "--area", "lastdb", "--detail", "Do not upgrade.\nSee the PR.", "--json"])
     cli.run("add-p1", ["add", "share-p1", "--title", "Stale share permissions", "--level", "p1",
                        "--owner", "Tom", "--area", "sharing", "--json"])
-    cli.run("add-note-all", ["add", "everyone-note", "--title", "Fei is an alpha user", "--level", "note",
+    cli.run("add-note-all", ["add", "everyone-note", "--title", "A second user joined the alpha", "--level", "note",
                              "--owner", "Tom", "--json"])
     cli.run("add-note-web", ["add", "web-note", "--title", "Website copy freeze", "--level", "note",
                              "--owner", "Tom", "--area", "website", "--json"])

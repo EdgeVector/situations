@@ -7,6 +7,7 @@ import {
   AppApiError,
   ContractMismatchError,
   LastDbClient,
+  NodeVersionError,
   SplitCallError,
   TransportError,
   type ReadRequest,
@@ -50,9 +51,14 @@ export function newNodeClient(opts: { verbose?: Verbose; timeoutMs?: number; soc
     timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
 
+  // One app API version, no range: the first request asks the node for its version and a node
+  // that serves another one is refused before any read or write is sent to it.
+  let checked: Promise<unknown> | undefined;
+
   async function traced<T>(label: string, work: () => Promise<T>): Promise<T> {
     verbose(`-> NODE ${label} on ${db.socketPath}`);
     try {
+      await (checked ??= db.checkVersion());
       const reply = await work();
       verbose(`<- NODE ${label} ok`);
       return reply;
@@ -73,6 +79,14 @@ function nodeError(error: unknown): unknown {
   if (error instanceof SplitCallError) return nodeError(error.cause);
   if (error instanceof AppApiError) {
     return new FsituationsError({ code: error.code, message: `LastDB refused the request: ${error.error.message}`, cause: error });
+  }
+  if (error instanceof NodeVersionError) {
+    return new FsituationsError({
+      code: "node_version",
+      message: `This LastDB node (${error.build}) serves app API ${error.reported}. This Situations release needs app API ${error.expected}.`,
+      hint: "Run `lastdb app upgrade situations` to get the Situations release for this LastDB, or update LastDB.",
+      cause: error,
+    });
   }
   if (error instanceof TransportError) {
     return new FsituationsError({ code: "node_unreachable", message: `Could not reach the LastDB node: ${error.message}.`, cause: error });

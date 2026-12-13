@@ -1,7 +1,7 @@
 {
   "app_id": "situations",
-  "version": "0.5.0",
-  "app_api_version": 2,
+  "version": "0.6.0",
+  "app_api_version": 3,
   "source": "https://github.com/EdgeVector/situations.git",
   "audience": "public",
   "metadata": {
@@ -61,7 +61,6 @@
   "schemas": [
     {
       "name": "Item",
-      "owner_app_id": "situations",
       "descriptive_name": "SituationItem_hashrange_v1",
       "purpose_statement": "One current situation item (a P0, a P1 or a note) per project and slug, read as a whole project page with one range read",
       "schema_type": "HashRange",
@@ -166,7 +165,6 @@
     },
     {
       "name": "Project",
-      "owner_app_id": "situations",
       "descriptive_name": "SituationProject_hash_v1",
       "purpose_statement": "The settings of one situations project: the map from each repository to its areas",
       "schema_type": "Hash",

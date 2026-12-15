@@ -212,8 +212,12 @@ def prepare_registry(args, node, output, version):
         command = ["lastdb", "app", "publish",
                    "--manifest", str(args.candidate / "lastdb-app.json"), "--env", "dev",
                    "--channel", channel, "--prepare", str(declaration)]
-        with (output / f"registry-{channel}.log").open("w") as stream:
-            node.exec(*command, stdout=stream, stderr=stream, check=True, timeout=180)
+        log_path = output / f"registry-{channel}.log"
+        with log_path.open("w") as stream:
+            result = node.exec(*command, stdout=stream, stderr=stream, check=False, timeout=180)
+        if result.returncode != 0:
+            print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+            raise subprocess.CalledProcessError(result.returncode, command)
         payload = json.loads(declaration.read_text())
         require(payload.get("app_id") == "situations" and payload.get("sha") == args.candidate_revision
                 and payload.get("api_version") == api and payload.get("channel") == channel,

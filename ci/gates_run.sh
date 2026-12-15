@@ -9,6 +9,9 @@ test -n "${LASTDB_VERSION:-}"
 candidate_revision="$(git rev-parse HEAD)"
 output="$RUNNER_TEMP/situations-results"
 
+# Registry declarations use the canonical public HTTPS clone URL (main workflow).
+git remote set-url origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+
 python3 scripts/product-operations.py \
   --candidate "$GITHUB_WORKSPACE" \
   --candidate-revision "$candidate_revision" \

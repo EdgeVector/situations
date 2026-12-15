@@ -8,7 +8,6 @@ test -n "${LASTDB_REVISION:-}"
 test -n "${LASTDB_VERSION:-}"
 candidate_revision="$(git rev-parse HEAD)"
 output="$RUNNER_TEMP/situations-results"
-mkdir -m 700 -p "$output"
 
 python3 scripts/product-operations.py \
   --candidate "$GITHUB_WORKSPACE" \

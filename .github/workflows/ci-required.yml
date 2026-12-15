@@ -27,11 +27,11 @@ jobs:
         with:
           persist-credentials: false
       - name: App CI rules
-        uses: EdgeVector/.github/app-ci-rules@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
+        uses: EdgeVector/.github/app-ci-rules@8f54c28453e3ae2297e7ede874a168ef0c3d68cc
         with:
           fail-on-findings: "true"
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
+        uses: EdgeVector/.github/repo-layer-check@8f54c28453e3ae2297e7ede874a168ef0c3d68cc
         with:
           fail-on-findings: "true"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2

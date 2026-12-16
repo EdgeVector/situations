@@ -15,6 +15,8 @@ for f in bin/* scripts/*.sh; do
   esac
 done
 
+python3 scripts/check-app-versioning.py
+
 echo "== dependencies =="
 bun install --frozen-lockfile
 
@@ -36,15 +38,16 @@ jq -e --arg version "$want_version" '
   .app_id as $app
   | ([.schemas[] | "\($app)/\(.name)"]) as $names
   | .app_id == "situations" and .version == $version and .dependencies == {}
-  and .app_api_version == 5
+  and .app_api_version == 6
   and (.schemas | length == 2)
   and (.schemas | all((has("owner_app_id") or has("identity_hash") or has("identity_hash_algo_version")) | not))
   and (.schemas | all(
       (.record_keys | keys == ["primary"])
-      and (has("field_keys") | not)
+      and ((has("field_keys") or has("schema_type")) | not)
+      and (.fields | type == "object" and all(.type != null and (has("key") | not)))
       and (
-        (.schema_type == "Hash" and .record_keys.primary == {"kind": "hash"})
-        or (.schema_type == "HashRange" and .record_keys.primary == {"kind": "hash_range", "range_type": "String"})
+        (.name == "Project" and .record_keys.primary == {"kind": "hash"})
+        or (.name == "Item" and .record_keys.primary == {"kind": "hash_range", "range_type": "string"})
       )
     ))
   and .access == {"read": $names, "write": $names, "extensions": []}

@@ -90,7 +90,7 @@ def node_version(node, output, channel, expected_version, revision):
     else:
         named = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version) is not None
     require(named, f"The daemon is not the {channel} release of the selected revision")
-    # GET /app/version through the SDK's checkVersion: a node on another app API version is refused here.
+    # GET /app/v6/version through the SDK's checkVersion: a node on another app API version is refused here.
     reply = json.loads(node.exec("bun", "scripts/node-version.ts",
                                  stdout=subprocess.PIPE, text=True, check=True).stdout)
     save(output / "version.json", reply)

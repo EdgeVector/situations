@@ -1,7 +1,7 @@
 {
   "app_id": "situations",
-  "version": "0.7.2",
-  "app_api_version": 5,
+  "version": "0.8.0",
+  "app_api_version": 6,
   "source": "https://github.com/EdgeVector/situations.git",
   "audience": "public",
   "metadata": {
@@ -21,7 +21,7 @@
           "install",
           "--frozen-lockfile"
         ],
-        "timeout_s": 300
+        "timeout_ms": 300000
       }
     ],
     "links": [
@@ -40,7 +40,7 @@
           "./bin/registry-situations",
           "--help"
         ],
-        "timeout_s": 30
+        "timeout_ms": 30000
       }
     ],
     "post_install": [],
@@ -63,149 +63,144 @@
       "name": "Item",
       "descriptive_name": "SituationItem_hashrange_v1",
       "purpose_statement": "One current situation item (a P0, a P1 or a note) per project and slug, read as a whole project page with one range read",
-      "schema_type": "HashRange",
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
-      "fields": [
-        "situation_project_name",
-        "situation_item_slug",
-        "situation_item_title",
-        "situation_item_level",
-        "situation_item_area_names",
-        "situation_item_owner_name",
-        "situation_item_detail_text",
-        "situation_item_review_by_date",
-        "situation_item_created_at",
-        "situation_item_updated_at"
-      ],
-      "field_types": {
-        "situation_project_name": "String",
-        "situation_item_slug": "String",
-        "situation_item_title": "String",
-        "situation_item_level": "String",
-        "situation_item_area_names": {
-          "Array": "String"
+      "fields": {
+        "situation_project_name": {
+          "type": "string",
+          "description": "the project a situation item belongs to",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
         },
-        "situation_item_owner_name": "String",
-        "situation_item_detail_text": "String",
-        "situation_item_review_by_date": "String",
-        "situation_item_created_at": "String",
-        "situation_item_updated_at": "String"
-      },
-      "field_descriptions": {
-        "situation_project_name": "the project a situation item belongs to",
-        "situation_item_slug": "the short unique name of a situation item within its project",
-        "situation_item_title": "the one-line title of a situation item, as shown in the headline",
-        "situation_item_level": "the level of a situation item: p0, p1, or note",
-        "situation_item_area_names": "the project areas a situation item applies to, or all",
-        "situation_item_owner_name": "the person who keeps a situation item true and closes it",
-        "situation_item_detail_text": "a short paragraph on what is happening, what to do or avoid, and a link",
-        "situation_item_review_by_date": "the UTC date (YYYY-MM-DD) after which a situation item leaves the headline unless renewed",
-        "situation_item_created_at": "when a situation item was added, as an RFC 3339 UTC time",
-        "situation_item_updated_at": "when a situation item last changed, as an RFC 3339 UTC time"
-      },
-      "field_versions": {
-        "situation_project_name": 1,
-        "situation_item_slug": 1,
-        "situation_item_title": 1,
-        "situation_item_level": 1,
-        "situation_item_area_names": 1,
-        "situation_item_owner_name": 1,
-        "situation_item_detail_text": 1,
-        "situation_item_review_by_date": 1,
-        "situation_item_created_at": 1,
-        "situation_item_updated_at": 1
-      },
-      "field_classifications": {
-        "situation_project_name": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_slug": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_title": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_level": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_area_names": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_owner_name": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_detail_text": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_review_by_date": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_created_at": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_item_updated_at": [
-          "no_index",
-          "metadata"
-        ]
+        "situation_item_slug": {
+          "type": "string",
+          "description": "the short unique name of a situation item within its project",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_title": {
+          "type": "string",
+          "description": "the one-line title of a situation item, as shown in the headline",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_level": {
+          "type": "string",
+          "description": "the level of a situation item: p0, p1, or note",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_area_names": {
+          "type": {
+            "array": "string"
+          },
+          "description": "the project areas a situation item applies to, or all",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_owner_name": {
+          "type": "string",
+          "description": "the person who keeps a situation item true and closes it",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_detail_text": {
+          "type": "string",
+          "description": "a short paragraph on what is happening, what to do or avoid, and a link",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_review_by_date": {
+          "type": "string",
+          "description": "the UTC date (YYYY-MM-DD) after which a situation item leaves the headline unless renewed",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_created_at": {
+          "type": "string",
+          "description": "when a situation item was added, as an RFC 3339 UTC time",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_item_updated_at": {
+          "type": "string",
+          "description": "when a situation item last changed, as an RFC 3339 UTC time",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        }
       }
     },
     {
       "name": "Project",
       "descriptive_name": "SituationProject_hash_v1",
       "purpose_statement": "The settings of one situations project: the map from each repository to its areas",
-      "schema_type": "Hash",
       "record_keys": {
         "primary": {
           "kind": "hash"
         }
       },
-      "fields": [
-        "situation_project_name",
-        "situation_project_repo_areas_json",
-        "situation_project_updated_at"
-      ],
-      "field_types": {
-        "situation_project_name": "String",
-        "situation_project_repo_areas_json": "String",
-        "situation_project_updated_at": "String"
-      },
-      "field_descriptions": {
-        "situation_project_name": "the project a situation item belongs to",
-        "situation_project_repo_areas_json": "a JSON object that maps each owner/name repository to its project area names",
-        "situation_project_updated_at": "when the project settings last changed, as an RFC 3339 UTC time"
-      },
-      "field_versions": {
-        "situation_project_name": 1,
-        "situation_project_repo_areas_json": 1,
-        "situation_project_updated_at": 1
-      },
-      "field_classifications": {
-        "situation_project_name": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_project_repo_areas_json": [
-          "no_index",
-          "metadata"
-        ],
-        "situation_project_updated_at": [
-          "no_index",
-          "metadata"
-        ]
+      "fields": {
+        "situation_project_name": {
+          "type": "string",
+          "description": "the project a situation item belongs to",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_project_repo_areas_json": {
+          "type": "string",
+          "description": "a JSON object that maps each owner/name repository to its project area names",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        },
+        "situation_project_updated_at": {
+          "type": "string",
+          "description": "when the project settings last changed, as an RFC 3339 UTC time",
+          "classifications": [
+            "no_index",
+            "metadata"
+          ],
+          "version": 1
+        }
       }
     }
   ]

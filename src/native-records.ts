@@ -4,7 +4,7 @@
  * list over its limit; this file only adds the app's own rule for a write
  * whose condition failed: read the live revision and write again.
  */
-import { ConflictError, type KeyInput, type LastDbClient, type ReadItem, type ReadResult,
+import { CasConflictError, ConflictError, type KeyInput, type LastDbClient, type ReadItem, type ReadResult,
   type Record as StoredRecord, type WriteItem } from "@lastdb/app-sdk";
 
 type Fields = { [field: string]: unknown };
@@ -44,15 +44,15 @@ const keyId = (schema: string, key: { hash: string | null; range?: string | null
 /** The records page of one read result, or the item's own refusal as an error. */
 export function recordsOf(result: ReadResult | undefined): { records: StoredRecord[]; next_cursor: string | null } {
   if (result === undefined) throw new Error("LastDB did not answer every requested read.");
-  if ("error" in result) throw new Error(`LastDB refused a requested read: ${result.error.code}: ${result.error.message}.`);
-  if (!("records" in result)) throw new Error("LastDB answered a record read with keys.");
+  if (result.kind === "error") throw new Error(`LastDB refused a requested read: ${result.error.code}: ${result.error.message}.`);
+  if (result.kind !== "records") throw new Error("LastDB answered a record read with keys.");
   return result;
 }
 
 /** Read the current record at each op's key in one request. */
 async function readPreimages(db: LastDbClient, ops: BatchMutationOp[]): Promise<(StoredRecord | null)[]> {
   if (ops.length === 0) return [];
-  const reads: ReadItem[] = ops.map((op) => ({ schema: op.schema, key: op.key, limit: 2 }));
+  const reads: ReadItem[] = ops.map((op) => ({ kind: "key", schema: op.schema, key: op.key, limit: 2 }));
   const { results } = await db.read({ reads });
   return ops.map((op, index) => {
     const page = recordsOf(results[index]);
@@ -86,7 +86,7 @@ async function commitWrite(db: LastDbClient, ops: BatchMutationOp[]): Promise<vo
     const reply = await db.write({ mutations });
     if (reply.status !== "applied") throw new Error("LastDB queued the write as a proposal; situations writes only applied records.");
   } catch (error) {
-    if (error instanceof ConflictError) {
+    if (error instanceof ConflictError || error instanceof CasConflictError) {
       throw new RecordConflict([error.error.reason, error.error.message].filter(Boolean).join(": "));
     }
     throw error;

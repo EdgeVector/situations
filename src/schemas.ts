@@ -7,25 +7,14 @@
  *   is one range read under one hash.
  * - `Project` (Hash): hash = project. The repo -> areas map for that project.
  */
+import type { DatabasesSchema } from "@lastdb/app-sdk";
+
 export const OWNER_APP_ID = "situations";
 
-type FieldType = "String" | { Array: "String" };
+type FieldType = "string" | { array: "string" };
 type Field = { name: string; type: FieldType; description: string };
 
-export type SchemaDefinition = {
-  name: string;
-  descriptive_name: string;
-  purpose_statement: string;
-  schema_type: "Hash" | "HashRange";
-  record_keys: {
-    primary: { kind: "hash" } | { kind: "hash_range"; range_type: "String" };
-  };
-  fields: string[];
-  field_types: Record<string, FieldType>;
-  field_descriptions: Record<string, string>;
-  field_versions: Record<string, number>;
-  field_classifications: Record<string, string[]>;
-};
+export type SchemaDefinition = DatabasesSchema;
 
 /** Canonical field names. Code reads and writes records with these names. */
 export const F = {
@@ -44,22 +33,22 @@ export const F = {
 } as const;
 
 const ITEM_FIELDS: Field[] = [
-  { name: F.project, type: "String", description: "the project a situation item belongs to" },
-  { name: F.slug, type: "String", description: "the short unique name of a situation item within its project" },
-  { name: F.title, type: "String", description: "the one-line title of a situation item, as shown in the headline" },
-  { name: F.level, type: "String", description: "the level of a situation item: p0, p1, or note" },
-  { name: F.areas, type: { Array: "String" }, description: "the project areas a situation item applies to, or all" },
-  { name: F.owner, type: "String", description: "the person who keeps a situation item true and closes it" },
-  { name: F.detail, type: "String", description: "a short paragraph on what is happening, what to do or avoid, and a link" },
-  { name: F.reviewBy, type: "String", description: "the UTC date (YYYY-MM-DD) after which a situation item leaves the headline unless renewed" },
-  { name: F.createdAt, type: "String", description: "when a situation item was added, as an RFC 3339 UTC time" },
-  { name: F.updatedAt, type: "String", description: "when a situation item last changed, as an RFC 3339 UTC time" },
+  { name: F.project, type: "string", description: "the project a situation item belongs to" },
+  { name: F.slug, type: "string", description: "the short unique name of a situation item within its project" },
+  { name: F.title, type: "string", description: "the one-line title of a situation item, as shown in the headline" },
+  { name: F.level, type: "string", description: "the level of a situation item: p0, p1, or note" },
+  { name: F.areas, type: { array: "string" }, description: "the project areas a situation item applies to, or all" },
+  { name: F.owner, type: "string", description: "the person who keeps a situation item true and closes it" },
+  { name: F.detail, type: "string", description: "a short paragraph on what is happening, what to do or avoid, and a link" },
+  { name: F.reviewBy, type: "string", description: "the UTC date (YYYY-MM-DD) after which a situation item leaves the headline unless renewed" },
+  { name: F.createdAt, type: "string", description: "when a situation item was added, as an RFC 3339 UTC time" },
+  { name: F.updatedAt, type: "string", description: "when a situation item last changed, as an RFC 3339 UTC time" },
 ];
 
 const PROJECT_FIELDS: Field[] = [
-  { name: F.project, type: "String", description: "the project a situation item belongs to" },
-  { name: F.repoAreas, type: "String", description: "a JSON object that maps each owner/name repository to its project area names" },
-  { name: F.projectUpdatedAt, type: "String", description: "when the project settings last changed, as an RFC 3339 UTC time" },
+  { name: F.project, type: "string", description: "the project a situation item belongs to" },
+  { name: F.repoAreas, type: "string", description: "a JSON object that maps each owner/name repository to its project area names" },
+  { name: F.projectUpdatedAt, type: "string", description: "when the project settings last changed, as an RFC 3339 UTC time" },
 ];
 
 function schema(
@@ -69,20 +58,16 @@ function schema(
   kind: "Hash" | "HashRange",
   fields: Field[],
 ): SchemaDefinition {
-  const by = <T>(value: (field: Field) => T) => Object.fromEntries(fields.map((field) => [field.name, value(field)]));
   return {
     name,
     descriptive_name: descriptive,
     purpose_statement: purpose,
-    schema_type: kind,
     record_keys: {
-      primary: kind === "Hash" ? { kind: "hash" } : { kind: "hash_range", range_type: "String" },
+      primary: kind === "Hash" ? { kind: "hash" } : { kind: "hash_range", range_type: "string" },
     },
-    fields: fields.map((field) => field.name),
-    field_types: by((field) => field.type),
-    field_descriptions: by((field) => field.description),
-    field_versions: by(() => 1),
-    field_classifications: by(() => ["no_index", "metadata"]),
+    fields: Object.fromEntries(fields.map(({ name, type, description }) => [
+      name, { type, description, classifications: ["no_index", "metadata"], version: 1 },
+    ])),
   };
 }
 

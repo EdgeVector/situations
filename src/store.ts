@@ -1,5 +1,5 @@
 /**
- * Reads and writes for one project. A page read is one `/app/read` request that
+ * Reads and writes for one project. A page read is one `/app/v6/read` request that
  * carries two reads: every item under the project hash, and the project
  * settings record. Each change writes one record against the revision it read.
  */
@@ -96,8 +96,8 @@ export async function readPageOf(node: NodeClient, project: string): Promise<Pag
   let cursor: string | undefined;
   for (let page = 0; ; page++) {
     if (page >= MAX_PAGES) throw new Error("The project page read did not finish.");
-    const reads: ReadItem[] = [{ schema: ITEM, range: { hash: project }, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }];
-    if (page === 0) reads.push({ schema: PROJECT, key: { hash: project }, limit: 2 });
+    const reads: ReadItem[] = [{ kind: "range", schema: ITEM, range: { kind: "all", hash: project }, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }];
+    if (page === 0) reads.push({ kind: "key", schema: PROJECT, key: { hash: project }, limit: 2 });
     const { results } = await node.read({ reads });
     const items = recordsOf(results[0]);
     rows.push(...items.records);

@@ -38,12 +38,14 @@ class DevNode:
     """The CI node: one `lastdb dev` session of the candidate checkout, with one node, `owner`.
 
     Every `lastdb dev` command runs in the candidate checkout, which names the session.
-    The commands get only PATH, LANG and HOME, so no runner token reaches the node or the app.
+    Only PATH, LANG and HOME come from the runner. No token reaches the node or the app.
     """
 
     def __init__(self, args, output):
         self.lastdb, self.cwd, self.output = str(args.lastdb), args.candidate, output
         self.env = {key: os.environ[key] for key in ("PATH", "LANG", "HOME") if key in os.environ}
+        # Released clients keep CI even when a nested status command clears LASTDB_*.
+        self.env.update(CI="true", LASTDB_TELEMETRY="off")
 
     def dev(self, *arguments, json_out=False, timeout=300):
         result = subprocess.run([self.lastdb, "dev", *arguments], cwd=self.cwd, env=self.env,
@@ -72,6 +74,10 @@ def cloud_off(node, output, phase):
     """
     report = json.loads(node.exec("lastdb", "status", "--json", stdout=subprocess.PIPE,
                                   text=True, check=True).stdout)
+    telemetry = node.exec("lastdb", "telemetry", "status", "--json", stdout=subprocess.PIPE, text=True, check=True)
+    usage = json.loads(telemetry.stdout)["usage"]
+    require(usage["enabled"] is False and usage["install_id"] is None,
+            "The disposable session must have usage disabled and no install id")
     status = report["cloud_sync"]
     save(output / f"cloud-off-{phase}.json", status)
     require(status.get("connected") is False and status.get("environment") is None

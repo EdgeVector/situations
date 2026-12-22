@@ -18,6 +18,16 @@ It holds no metrics, blocks nothing, and is not a ticket tracker. Design:
 https://claude.ai/artifact/VHTpVQLEL2QX1R3zaqYhxX (Brain
 `design-situations-v2-commitments-protected-environments`).
 
+## Agent skills
+
+The signed app archive includes both skills. Inspect the installed version with
+`lastdb app skills list situations --json` and read the instructions for a task.
+
+```sh
+lastdb app skills show situations situations-read-brief
+lastdb app skills show situations situations-maintain-item
+```
+
 ## Use
 
 ```bash
@@ -40,6 +50,10 @@ situations areas set EdgeVector/lastdb lastdb sharing
 `--project <name>` (or `SITUATIONS_PROJECT`) picks the project; the default is
 `default`. `--json` gives machine-readable output.
 
+Edits and renewals keep fields outside the requested change. If a record changes
+after the CLI reads it, the write fails with a conflict. Read the item or area
+map again before retrying. An edit cannot recreate a deleted item.
+
 ## Items
 
 | Field | Meaning |
@@ -61,13 +75,20 @@ from it with `bun scripts/manifest.ts`):
 
 ## Development
 
-Work in a worktree from the portal (`./bin/wt start <branch>`). CI runs
-`scripts/ci.sh` (syntax, install, typecheck, build, manifest check) and
-`product-operations.yml`, which runs the real CLI on a fresh node of a released
-LastDB: the newest stable and the newest nightly both run. The stable lane is
-advisory until a stable LastDB with app API 6 ships, and the nightly is a
-warning. Neither blocks.
-There are no tests.
+From this checkout, use the isolated LastDB Dev owner and app socket.
+
+```sh
+bun install --frozen-lockfile
+lastdb dev up
+lastdb dev install owner .
+lastdb dev exec --as-app situations owner -- bun src/cli.ts brief --json
+lastdb app publish --dry-run --json
+```
+
+The dry run checks the archive and declared skills without publishing.
+CI runs `scripts/ci.sh` for syntax, install, type checking, build and manifest
+checks. Product operations run the real CLI on a fresh node. Nightly gates
+merges. The stable lane is advisory and waits for a compatible release.
 
 ## Contributing
 

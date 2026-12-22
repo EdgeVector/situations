@@ -10,15 +10,15 @@ import { parseArgs } from "node:util";
 
 import pkg from "../package.json" with { type: "json" };
 import { FsituationsError, newNodeClient, type NodeClient } from "./client.ts";
-import { RecordConflict } from "./native-records.ts";
 import {
   LEVELS,
   createItem,
   deleteItem,
   readPageOf,
-  replaceItem,
+  editItem,
   writeRepoAreas,
   type Item,
+  type ItemEdit,
   type Level,
   type Page,
 } from "./store.ts";
@@ -195,15 +195,6 @@ function printBrief(view: ReturnType<typeof brief>, day: string) {
   console.log(out.join("\n"));
 }
 
-async function withConflictMessage<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof RecordConflict) fail("conflict", "Someone changed this item at the same time. Read it again and retry.");
-    throw error;
-  }
-}
-
 function requireItem(page: Page, slug: string) {
   const row = page.rows.get(slug);
   const item = page.items.find((candidate) => candidate.slug === slug);
@@ -289,23 +280,21 @@ async function run(argv: string[]): Promise<number> {
         created_at: now,
         updated_at: now,
       };
-      await withConflictMessage(() => createItem(node, item, page.rows.get(slug) ?? null));
+      await createItem(node, item, page.rows.get(slug) ?? null);
       emit(opts, item, () => console.log(`added ${slug} (${LABEL[level]}, review by ${item.review_by})`));
       return 0;
     }
     case "edit": {
       const { row, item } = requireItem(page, checkSlug(rest[0]));
-      const next: Item = {
-        ...item,
-        title: opts.title !== undefined ? checkText("title", opts.title, MAX_TITLE, true) : item.title,
-        level: opts.level !== undefined ? checkLevel(opts.level) : item.level,
-        owner: opts.owner !== undefined ? checkText("owner", opts.owner, MAX_OWNER, true) : item.owner,
-        detail: opts.detail !== undefined ? checkText("detail", opts.detail, MAX_DETAIL, false) : item.detail,
-        areas: opts.area !== undefined ? checkAreas(opts.area) : item.areas,
-        review_by: opts["review-by"] !== undefined ? checkDate(opts["review-by"]) : item.review_by,
-        updated_at: now,
-      };
-      await withConflictMessage(() => replaceItem(node, next, row));
+      const edit: ItemEdit = { updated_at: now };
+      if (opts.title !== undefined) edit.title = checkText("title", opts.title, MAX_TITLE, true);
+      if (opts.level !== undefined) edit.level = checkLevel(opts.level);
+      if (opts.owner !== undefined) edit.owner = checkText("owner", opts.owner, MAX_OWNER, true);
+      if (opts.detail !== undefined) edit.detail = checkText("detail", opts.detail, MAX_DETAIL, false);
+      if (opts.area !== undefined) edit.areas = checkAreas(opts.area);
+      if (opts["review-by"] !== undefined) edit.review_by = checkDate(opts["review-by"]);
+      await editItem(node, row, edit);
+      const next = { ...item, ...edit };
       emit(opts, next, () => console.log(`updated ${next.slug}`));
       return 0;
     }
@@ -319,14 +308,14 @@ async function run(argv: string[]): Promise<number> {
         reviewBy = addDays(day, days);
       }
       const next = { ...item, review_by: reviewBy, updated_at: now };
-      await withConflictMessage(() => replaceItem(node, next, row));
+      await editItem(node, row, { review_by: reviewBy, updated_at: now });
       emit(opts, next, () => console.log(`renewed ${next.slug}: review by ${reviewBy}`));
       return 0;
     }
     case "close": {
       const slug = checkSlug(rest[0]);
       const { row } = requireItem(page, slug);
-      await withConflictMessage(() => deleteItem(node, name, slug, row));
+      await deleteItem(node, name, slug, row);
       emit(opts, { closed: slug }, () => console.log(`closed ${slug}`));
       return 0;
     }
@@ -338,7 +327,7 @@ async function run(argv: string[]): Promise<number> {
         const areas = rest.slice(2).length ? checkAreas(rest.slice(2)).filter((a) => a !== "all") : [];
         if (areas.length) map[repo] = areas;
         else delete map[repo];
-        await withConflictMessage(() => writeRepoAreas(node, name, map, page.projectRow, now));
+        await writeRepoAreas(node, name, map, page.projectRow, now);
         emit(opts, map, () => console.log(areas.length ? `${repo} -> ${areas.join(", ")}` : `${repo} has no areas`));
         return 0;
       }

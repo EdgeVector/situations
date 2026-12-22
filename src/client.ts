@@ -5,6 +5,8 @@
  */
 import {
   AppApiError,
+  CasConflictError,
+  ConflictError,
   ContractMismatchError,
   LastDbClient,
   NodeVersionError,
@@ -12,9 +14,12 @@ import {
   TransportError,
   type ReadRequest,
   type ReadReply,
+  type RecordUpdate,
+  type WriteCreate,
+  type WriteDelete,
+  type WriteReply,
 } from "@lastdb/app-sdk";
 
-import { writeRecords, type BatchMutationOp } from "./native-records.ts";
 import { OWNER_APP_ID } from "./schemas.ts";
 
 export type Verbose = (msg: string) => void;
@@ -37,8 +42,8 @@ export class FsituationsError extends Error {
 export type NodeClient = {
   /** `POST /app/v6/read`. */
   read(request: ReadRequest): Promise<ReadReply>;
-  /** `POST /app/v6/write`: every op commits in one request, checked against the read revision. */
-  mutateBatch(ops: BatchMutationOp[]): Promise<void>;
+  write(mutation: WriteCreate | WriteDelete): Promise<void>;
+  update(edit: RecordUpdate): Promise<void>;
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -68,15 +73,26 @@ export function newNodeClient(opts: { verbose?: Verbose; timeoutMs?: number; soc
     }
   }
 
+  // Never refresh the revision underneath an edit. The CLI derived its
+  // changes from the original row, including any repository area mappings.
+  const commit = (work: () => Promise<WriteReply>) => traced("POST /app/v6/write", async () => {
+    const reply = await work();
+    if (reply.status !== "applied") throw new Error("LastDB queued the write as a proposal; situations writes only applied records.");
+  });
+
   return {
     read: (request) => traced("POST /app/v6/read", () => db.read(request)),
-    mutateBatch: (ops) => (ops.length ? traced("POST /app/v6/write", () => writeRecords(db, ops)) : Promise.resolve()),
+    write: (mutation) => commit(() => db.write({ mutations: [mutation] })),
+    update: (edit) => commit(() => db.update(edit)),
   };
 }
 
-/** One error type for the CLI. App errors (FsituationsError, RecordConflict, ...) pass through. */
+/** One error type for the CLI. Use the same conflict message for every conditional write. */
 function nodeError(error: unknown): unknown {
   if (error instanceof SplitCallError) return nodeError(error.cause);
+  if (error instanceof ConflictError || error instanceof CasConflictError) {
+    return new FsituationsError({ code: "conflict", message: "Someone changed this item at the same time. Read it again and retry.", cause: error });
+  }
   if (error instanceof AppApiError) {
     return new FsituationsError({ code: error.code, message: `LastDB refused the request: ${error.error.message}`, cause: error });
   }

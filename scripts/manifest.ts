@@ -20,6 +20,16 @@ const manifest = {
   version: pkg.version,
   // The one app API version LastDB binds; any other value is refused with version_mismatch.
   app_api_version: LASTDB_APP_API_VERSION,
+  skills: {
+    "situations-read-brief": {
+      path: "skills/situations-read-brief/SKILL.md",
+      description: "Read current Situations priorities for a project or repository and distinguish items past their review date.",
+    },
+    "situations-maintain-item": {
+      path: "skills/situations-maintain-item/SKILL.md",
+      description: "Add, edit, renew or close a Situations item in the requested project and verify the result.",
+    },
+  },
   source: "https://github.com/EdgeVector/situations.git",
   audience: "public",
   metadata: {

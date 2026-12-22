@@ -128,21 +128,24 @@ export async function createItem(node: NodeClient, item: Item, current: StoredRe
       hint: "Use `situations edit` to change it.",
     });
   }
-  await node.mutateBatch([
-    { mutationType: "create", schema: ITEM, key: { hash: item.project, range: item.slug }, fields: itemFields(item), preimage: null },
-  ]);
+  await node.write({ op: "create", schema: ITEM, key: { hash: item.project, range: item.slug }, record: itemFields(item) });
 }
 
-export async function replaceItem(node: NodeClient, item: Item, current: StoredRecord): Promise<void> {
-  await node.mutateBatch([
-    { mutationType: "upsert", schema: ITEM, key: { hash: item.project, range: item.slug }, fields: itemFields(item), preimage: current },
-  ]);
+export type ItemEdit = Partial<Pick<Item, "title" | "level" | "areas" | "owner" | "detail" | "review_by">> & { updated_at: string };
+
+export async function editItem(node: NodeClient, current: StoredRecord, edit: ItemEdit): Promise<void> {
+  const set: Record<string, unknown> = { [F.updatedAt]: edit.updated_at };
+  if (edit.title !== undefined) set[F.title] = edit.title;
+  if (edit.level !== undefined) set[F.level] = edit.level;
+  if (edit.areas !== undefined) set[F.areas] = edit.areas;
+  if (edit.owner !== undefined) set[F.owner] = edit.owner;
+  if (edit.detail !== undefined) set[F.detail] = edit.detail;
+  if (edit.review_by !== undefined) set[F.reviewBy] = edit.review_by;
+  await node.update({ schema: ITEM, current, set });
 }
 
 export async function deleteItem(node: NodeClient, project: string, slug: string, current: StoredRecord): Promise<void> {
-  await node.mutateBatch([
-    { mutationType: "delete", schema: ITEM, key: { hash: project, range: slug }, fields: {}, preimage: current },
-  ]);
+  await node.write({ op: "delete", schema: ITEM, key: { hash: project, range: slug }, revision: current.revision });
 }
 
 export async function writeRepoAreas(
@@ -153,13 +156,10 @@ export async function writeRepoAreas(
   now: string,
 ): Promise<void> {
   const sorted = Object.fromEntries(Object.entries(repoAreas).sort(([a], [b]) => a.localeCompare(b)));
-  await node.mutateBatch([
-    {
-      mutationType: "upsert",
-      schema: PROJECT,
-      key: { hash: project },
-      fields: { [F.project]: project, [F.repoAreas]: JSON.stringify(sorted), [F.projectUpdatedAt]: now },
-      preimage: current,
-    },
-  ]);
+  const set = { [F.repoAreas]: JSON.stringify(sorted), [F.projectUpdatedAt]: now };
+  if (current) {
+    await node.update({ schema: PROJECT, current, set });
+  } else {
+    await node.write({ op: "create", schema: PROJECT, key: { hash: project }, record: { [F.project]: project, ...set } });
+  }
 }

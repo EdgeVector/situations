@@ -1,7 +1,17 @@
 {
   "app_id": "situations",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "app_api_version": 6,
+  "skills": {
+    "situations-read-brief": {
+      "path": "skills/situations-read-brief/SKILL.md",
+      "description": "Read current Situations priorities for a project or repository and distinguish items past their review date."
+    },
+    "situations-maintain-item": {
+      "path": "skills/situations-maintain-item/SKILL.md",
+      "description": "Add, edit, renew or close a Situations item in the requested project and verify the result."
+    }
+  },
   "source": "https://github.com/EdgeVector/situations.git",
   "audience": "public",
   "metadata": {

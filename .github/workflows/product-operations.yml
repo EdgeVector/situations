@@ -1,6 +1,6 @@
 name: Situations product operations
 
-# Thin caller of the shared LastDB development/release gates (Tom, 2026-12-15).
+# Thin caller of the shared LastDB development/release gates.
 on:
   workflow_call:
   schedule:

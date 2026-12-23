@@ -66,11 +66,3 @@ LastDB: the newest stable and the newest nightly both run. The stable lane is
 advisory until a stable LastDB with app API 6 ships, and the nightly is a
 warning. Neither blocks.
 There are no tests.
-
-## Contributing
-
-Open issues and pull requests in this repository. LastDB's
-[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
-and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
-apply here too. Ask questions in
-[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).

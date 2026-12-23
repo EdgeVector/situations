@@ -14,9 +14,7 @@ people and the AI agents working on it.
 - **Areas.** An agent working in a repo also reads the full detail of the items
   in that repo's areas, and nothing else.
 
-It holds no metrics, blocks nothing, and is not a ticket tracker. Design:
-https://claude.ai/artifact/VHTpVQLEL2QX1R3zaqYhxX (Brain
-`design-situations-v2-commitments-protected-environments`).
+It holds no metrics, blocks nothing, and is not a ticket tracker.
 
 ## Use
 

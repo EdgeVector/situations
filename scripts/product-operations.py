@@ -158,16 +158,16 @@ def operations(args, node, output, scratch, read_shutdown_receipt):
             "A new project page is not empty")
 
     cli.run("add-p0", ["add", "lastdb-p0", "--title", "Primary refuses writes", "--level", "p0",
-                       "--owner", "Tom", "--area", "lastdb", "--detail", "Do not upgrade.\nSee the PR.", "--json"])
+                       "--owner", "ci-owner", "--area", "lastdb", "--detail", "Do not upgrade.\nSee the PR.", "--json"])
     cli.run("add-p1", ["add", "share-p1", "--title", "Stale share permissions", "--level", "p1",
-                       "--owner", "Tom", "--area", "sharing", "--json"])
-    cli.run("add-note-all", ["add", "everyone-note", "--title", "A second user joined the alpha", "--level", "note",
-                             "--owner", "Tom", "--json"])
+                       "--owner", "ci-owner", "--area", "sharing", "--json"])
+    cli.run("add-note-all", ["add", "everyone-note", "--title", "A new contributor joined", "--level", "note",
+                             "--owner", "ci-owner", "--json"])
     cli.run("add-note-web", ["add", "web-note", "--title", "Website copy freeze", "--level", "note",
-                             "--owner", "Tom", "--area", "website", "--json"])
-    cli.run("add-past", ["add", "old-p1", "--title", "Old problem", "--level", "p1", "--owner", "Tom",
+                             "--owner", "ci-owner", "--area", "website", "--json"])
+    cli.run("add-past", ["add", "old-p1", "--title", "Old problem", "--level", "p1", "--owner", "ci-owner",
                          "--area", "lastdb", "--review-by", "2020-01-01", "--json"])
-    cli.run("add-duplicate", ["add", "lastdb-p0", "--title", "x", "--level", "p0", "--owner", "Tom"], expect=1)
+    cli.run("add-duplicate", ["add", "lastdb-p0", "--title", "x", "--level", "p0", "--owner", "ci-owner"], expect=1)
     cli.run("areas-set", ["areas", "set", "EdgeVector/lastdb", "lastdb", "sharing", "--json"])
 
     view = cli.run("brief-repo", ["brief", "--repo", "EdgeVector/lastdb", "--json"])
@@ -194,7 +194,7 @@ def operations(args, node, output, scratch, read_shutdown_receipt):
     require(titles.get("share-p1") == "Stale share permissions after relaunch" and "old-p1" in titles
             and after["past_review"] == [], "The edits did not survive the flush and reopen")
     shown = cli.run("show", ["show", "share-p1", "--json"])
-    require(shown["areas"] == ["sharing"] and shown["owner"] == "Tom", "show lost unrelated fields")
+    require(shown["areas"] == ["sharing"] and shown["owner"] == "ci-owner", "show lost unrelated fields")
 
     cli.run("close", ["close", "lastdb-p0", "--json"])
     cli.run("close-missing", ["close", "lastdb-p0"], expect=1)
@@ -203,7 +203,7 @@ def operations(args, node, output, scratch, read_shutdown_receipt):
 
     for index in range(9):
         cli.run(f"add-bulk-{index}", ["add", f"bulk-{index}", "--title", f"Bulk {index}", "--level", "p1",
-                                      "--owner", "Tom", "--area", "lastdb", "--json"])
+                                      "--owner", "ci-owner", "--area", "lastdb", "--json"])
     full = cli.run("brief-full", ["brief", "--json"])
     require(len(full["headline"]) == 10 and full["over_limit"] == 2, "The 10-line headline limit differs")
 

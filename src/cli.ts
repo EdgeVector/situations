@@ -40,7 +40,8 @@ const USAGE = `situations ${pkg.version}: what agents should know right now
 Usage:
   situations [brief] [--repo <owner/name>] [--area <name>]...
       The headline: every P0 and P1, plus notes for area "all".
-      With --repo or --area, also the full detail of the items in those areas.
+      With --repo or --area, also the full detail of the items in those areas
+      (items for "all" by title).
   situations list [--past-review]      every item, or only the ones past review
   situations show <slug>
   situations add <slug> --title <t> --level p0|p1|note --owner <name>
@@ -201,8 +202,16 @@ function printBrief(view: ReturnType<typeof brief>, day: string) {
   if (view.unmapped_repo) out.push(`No areas are set for ${view.unmapped_repo}. Set them with \`situations areas set ${view.unmapped_repo} <area>...\`.`);
   if (view.areas.length) {
     out.push("", `== ${view.areas.join(", ")} ==`);
-    if (!view.area_items.length) out.push("nothing current in these areas");
-    for (const item of view.area_items) out.push(itemBlock(item, day));
+    // Items that match only through "all" are already in the headline: list them by title.
+    const asked = (item: Item) => view.areas.includes("all") || item.areas.some((area) => view.areas.includes(area));
+    const full = view.area_items.filter(asked);
+    const byTitle = view.area_items.filter((item) => !asked(item));
+    if (!full.length) out.push("nothing current in these areas");
+    for (const item of full) out.push(itemBlock(item, day));
+    if (byTitle.length) {
+      out.push("For all areas (detail: `situations show <slug>`):");
+      for (const item of byTitle) out.push(`  ${LABEL[item.level]} ${item.title}  (${item.slug})`);
+    }
   }
   console.log(out.join("\n"));
 }

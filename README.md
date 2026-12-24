@@ -41,10 +41,6 @@ situations areas set EdgeVector/lastdb lastdb sharing
 `--project <name>` (or `SITUATIONS_PROJECT`) picks the project; the default is
 `default`. `--json` gives machine-readable output.
 
-A project exists once it has an item or a repo mapping. `brief`, `list` and
-`areas` exit non-zero for any other name, so a typo does not read as all clear.
-`brief --area` warns on stderr when no item or repo mapping uses the area.
-
 ## Items
 
 | Field | Meaning |
@@ -54,6 +50,10 @@ A project exists once it has an item or a repo mapping. `brief`, `list` and
 | owner | The person who keeps the item true and closes it. |
 | detail | A short paragraph with what to do or avoid and a link. |
 | review by | P0/P1 default 7 days, notes 30 days. Past this date an item leaves the headline and is listed as past review until its owner renews or closes it. |
+
+A project exists once it has an item or a repo mapping. `brief`, `list` and
+`areas` exit non-zero for any other name, so a typo does not read as all clear.
+`brief --area` warns on stderr when no item or repo mapping uses the area.
 
 ## Storage
 

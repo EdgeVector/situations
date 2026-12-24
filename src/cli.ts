@@ -24,6 +24,8 @@ import {
 } from "./store.ts";
 
 const HEADLINE_LIMIT = 10;
+const PAST_REVIEW_LIMIT = 6;
+const PAST_REVIEW_TITLE = 60;
 const DEFAULT_REVIEW_DAYS: Record<Level, number> = { p0: 7, p1: 7, note: 30 };
 const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const AREA = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -38,11 +40,12 @@ const USAGE = `situations ${pkg.version}: what agents should know right now
 Usage:
   situations [brief] [--repo <owner/name>] [--area <name>]...
       The headline: every P0 and P1, plus notes for area "all".
-      With --repo or --area, also the full detail of the items in those areas.
-  situations list                      every item, including ones past review
+      With --repo or --area, also the full detail of the items in those areas
+      (items for "all" by title).
+  situations list [--past-review]      every item, or only the ones past review
   situations show <slug>
   situations add <slug> --title <t> --level p0|p1|note --owner <name>
-                 [--area <name>]... [--detail <text>] [--review-by YYYY-MM-DD]
+                 [--area <name>]... [--detail <text|->] [--review-by YYYY-MM-DD]
   situations edit <slug> [--title] [--level] [--owner] [--area]... [--detail] [--review-by]
   situations renew <slug> [--review-by YYYY-MM-DD | --days <n>]
   situations close <slug>
@@ -54,6 +57,7 @@ Options:
   --json             machine-readable output
   -h, --help
 
+--detail - reads the detail from stdin, on add and edit.
 An item with no --area applies to "all". Review dates default to 7 days for
 P0 and P1, 30 days for notes. Closing an item deletes it.
 `;
@@ -61,6 +65,7 @@ P0 and P1, 30 days for notes. Closing an item deletes it.
 type Opts = {
   project?: string;
   json?: boolean;
+  "past-review"?: boolean;
   repo?: string;
   area?: string[];
   title?: string;
@@ -135,6 +140,11 @@ function headlineLine(item: Item): string {
   return `${LABEL[item.level].padEnd(5)} ${item.title}  [${item.areas.join(", ")}] ${item.owner}  (${item.slug})`;
 }
 
+function pastReviewEntry(item: { level: Level; title: string; slug: string; owner: string }): string {
+  const title = item.title.length > PAST_REVIEW_TITLE ? `${item.title.slice(0, PAST_REVIEW_TITLE - 3).trimEnd()}...` : item.title;
+  return `${LABEL[item.level]} ${title} (${item.slug}, ${item.owner})`;
+}
+
 function itemBlock(item: Item, day: string): string {
   const past = isCurrent(item, day) ? "" : "  PAST REVIEW";
   const lines = [`${item.slug} · ${LABEL[item.level]} · ${item.owner} · areas ${item.areas.join(", ")} · review by ${item.review_by}${past}`,
@@ -168,7 +178,7 @@ function brief(page: Page, opts: Opts, day: string) {
     date: day,
     headline: shown,
     over_limit: Math.max(0, headline.length - HEADLINE_LIMIT),
-    past_review: pastReview.map((item) => ({ slug: item.slug, owner: item.owner, review_by: item.review_by })),
+    past_review: pastReview.map((item) => ({ slug: item.slug, level: item.level, title: item.title, owner: item.owner, review_by: item.review_by })),
     areas: [...areas].sort(),
     unmapped_repo: unmappedRepo ? opts.repo : null,
     area_items: areaItems,
@@ -184,13 +194,24 @@ function printBrief(view: ReturnType<typeof brief>, day: string) {
     out.push(`+${view.over_limit} more over the ${HEADLINE_LIMIT}-line limit. Close or merge items: \`situations list\`.`);
   }
   if (view.past_review.length) {
-    out.push(`${view.past_review.length} item(s) past review; owners should renew or close them: ${view.past_review.map((p) => `${p.slug} (${p.owner})`).join(", ")}`);
+    const entries = view.past_review.slice(0, PAST_REVIEW_LIMIT).map(pastReviewEntry);
+    const rest = view.past_review.length - entries.length;
+    if (rest) entries.push(`+${rest} more: \`situations list --past-review\``);
+    out.push(`${view.past_review.length} item(s) past review; owners should renew or close them: ${entries.join("; ")}`);
   }
   if (view.unmapped_repo) out.push(`No areas are set for ${view.unmapped_repo}. Set them with \`situations areas set ${view.unmapped_repo} <area>...\`.`);
   if (view.areas.length) {
     out.push("", `== ${view.areas.join(", ")} ==`);
-    if (!view.area_items.length) out.push("nothing current in these areas");
-    for (const item of view.area_items) out.push(itemBlock(item, day));
+    // Items that match only through "all" are already in the headline: list them by title.
+    const asked = (item: Item) => view.areas.includes("all") || item.areas.some((area) => view.areas.includes(area));
+    const full = view.area_items.filter(asked);
+    const byTitle = view.area_items.filter((item) => !asked(item));
+    if (!full.length) out.push("nothing current in these areas");
+    for (const item of full) out.push(itemBlock(item, day));
+    if (byTitle.length) {
+      out.push("For all areas (detail: `situations show <slug>`):");
+      for (const item of byTitle) out.push(`  ${LABEL[item.level]} ${item.title}  (${item.slug})`);
+    }
   }
   console.log(out.join("\n"));
 }
@@ -223,6 +244,7 @@ async function run(argv: string[]): Promise<number> {
     options: {
       project: { type: "string" },
       json: { type: "boolean" },
+      "past-review": { type: "boolean" },
       repo: { type: "string" },
       area: { type: "string", multiple: true },
       title: { type: "string" },
@@ -249,22 +271,39 @@ async function run(argv: string[]): Promise<number> {
   const known = ["brief", "list", "show", "add", "edit", "renew", "close", "areas"];
   if (!known.includes(command)) fail("usage", `Unknown command "${command}".`, "Run `situations --help`.");
 
+  if (opts.detail === "-" && (command === "add" || command === "edit")) opts.detail = await Bun.stdin.text();
+
   const node: NodeClient = newNodeClient({ verbose: opts.verbose ? (msg) => console.error(msg) : undefined });
   const name = project(opts);
   const day = today();
   const now = new Date().toISOString();
   const page = await readPageOf(node, name);
 
+  // A project exists once it has an item or a settings record. Say so on stderr for any other name, so a
+  // mistyped name does not read as all clear. The page still prints and the exit stays 0: closing the last
+  // item of a project deletes it, and a hook that reads the brief must not start failing then.
+  const reads = command === "brief" || command === "list" || (command === "areas" && rest[0] !== "set");
+  if (reads && !page.items.length && !page.projectRow) {
+    console.error(`situations: warning: project "${name}" has no items and no settings. Check --project.`);
+  }
+
   switch (command) {
     case "brief": {
       const view = brief(page, opts, day);
+      if (opts.area?.length) {
+        const inUse = new Set(["all", ...page.items.flatMap((item) => item.areas), ...Object.values(page.repoAreas).flat()]);
+        for (const area of checkAreas(opts.area)) {
+          if (!inUse.has(area)) console.error(`situations: warning: no item or repo mapping uses area "${area}".`);
+        }
+      }
       emit(opts, view, () => printBrief(view, day));
       return 0;
     }
     case "list": {
-      const items = [...page.items].sort(byRank);
+      const pastOnly = opts["past-review"];
+      const items = page.items.filter((item) => !pastOnly || !isCurrent(item, day)).sort(byRank);
       emit(opts, items, () => {
-        if (!items.length) console.log(`No items in project "${name}".`);
+        if (!items.length) console.log(`No items${pastOnly ? " past review" : ""} in project "${name}".`);
         for (const item of items) console.log(itemBlock(item, day));
       });
       return 0;

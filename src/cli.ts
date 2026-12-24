@@ -267,9 +267,21 @@ async function run(argv: string[]): Promise<number> {
   const now = new Date().toISOString();
   const page = await readPageOf(node, name);
 
+  // A project exists once it has an item or a settings record. Refuse to report a clean page for a mistyped name.
+  const reads = command === "brief" || command === "list" || (command === "areas" && rest[0] !== "set");
+  if (reads && !page.items.length && !page.projectRow) {
+    fail("unknown_project", `No project "${name}": it has no items and no settings.`, "Check --project. The first `situations add` or `situations areas set` creates it.");
+  }
+
   switch (command) {
     case "brief": {
       const view = brief(page, opts, day);
+      if (opts.area?.length) {
+        const inUse = new Set(["all", ...page.items.flatMap((item) => item.areas), ...Object.values(page.repoAreas).flat()]);
+        for (const area of checkAreas(opts.area)) {
+          if (!inUse.has(area)) console.error(`situations: warning: no item or repo mapping uses area "${area}".`);
+        }
+      }
       emit(opts, view, () => printBrief(view, day));
       return 0;
     }

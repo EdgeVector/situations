@@ -44,7 +44,7 @@ Usage:
   situations list [--past-review]      every item, or only the ones past review
   situations show <slug>
   situations add <slug> --title <t> --level p0|p1|note --owner <name>
-                 [--area <name>]... [--detail <text>] [--review-by YYYY-MM-DD]
+                 [--area <name>]... [--detail <text|->] [--review-by YYYY-MM-DD]
   situations edit <slug> [--title] [--level] [--owner] [--area]... [--detail] [--review-by]
   situations renew <slug> [--review-by YYYY-MM-DD | --days <n>]
   situations close <slug>
@@ -56,6 +56,7 @@ Options:
   --json             machine-readable output
   -h, --help
 
+--detail - reads the detail from stdin, on add and edit.
 An item with no --area applies to "all". Review dates default to 7 days for
 P0 and P1, 30 days for notes. Closing an item deletes it.
 `;
@@ -260,6 +261,8 @@ async function run(argv: string[]): Promise<number> {
 
   const known = ["brief", "list", "show", "add", "edit", "renew", "close", "areas"];
   if (!known.includes(command)) fail("usage", `Unknown command "${command}".`, "Run `situations --help`.");
+
+  if (opts.detail === "-" && (command === "add" || command === "edit")) opts.detail = await Bun.stdin.text();
 
   const node: NodeClient = newNodeClient({ verbose: opts.verbose ? (msg) => console.error(msg) : undefined });
   const name = project(opts);

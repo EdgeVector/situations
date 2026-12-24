@@ -31,6 +31,7 @@ situations add <slug> --title "..." --level p0|p1|note --owner <name> \
 situations edit <slug> [--title ...] [--level ...] [--area ...] [--detail ...]
 situations renew <slug> [--days N | --review-by YYYY-MM-DD]
 situations close <slug>                     # deletes the item
+situations edit <slug> --detail -           # detail from stdin (add takes it too)
 
 situations areas                            # repo -> areas map
 situations areas set EdgeVector/lastdb lastdb sharing

@@ -52,7 +52,8 @@ situations areas set EdgeVector/lastdb lastdb sharing
 | review by | P0/P1 default 7 days, notes 30 days. Past this date an item leaves the headline and is listed as past review until its owner renews or closes it. |
 
 A project exists once it has an item or a repo mapping. `brief`, `list` and
-`areas` exit non-zero for any other name, so a typo does not read as all clear.
+`areas` warn on stderr for any other name, so a typo does not read as all clear.
+The exit code stays 0.
 `brief --area` warns on stderr when no item or repo mapping uses the area.
 
 ## Storage

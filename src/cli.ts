@@ -279,10 +279,12 @@ async function run(argv: string[]): Promise<number> {
   const now = new Date().toISOString();
   const page = await readPageOf(node, name);
 
-  // A project exists once it has an item or a settings record. Refuse to report a clean page for a mistyped name.
+  // A project exists once it has an item or a settings record. Say so on stderr for any other name, so a
+  // mistyped name does not read as all clear. The page still prints and the exit stays 0: closing the last
+  // item of a project deletes it, and a hook that reads the brief must not start failing then.
   const reads = command === "brief" || command === "list" || (command === "areas" && rest[0] !== "set");
   if (reads && !page.items.length && !page.projectRow) {
-    fail("unknown_project", `No project "${name}": it has no items and no settings.`, "Check --project. The first `situations add` or `situations areas set` creates it.");
+    console.error(`situations: warning: project "${name}" has no items and no settings. Check --project.`);
   }
 
   switch (command) {

@@ -153,8 +153,9 @@ def operations(args, node, output, scratch, read_shutdown_receipt):
     require(manifest["access"] == {"read": names, "write": names, "extensions": []}, "The manifest access differs")
     cli = Cli(args, node, output, scratch)
 
-    unknown = cli.run("empty", ["brief", "--json"], expect=1)
-    require(unknown == "", "A project with no items or settings printed a page")
+    empty = cli.run("empty", ["brief", "--json"])
+    require(empty["headline"] == [] and empty["past_review"] == [] and empty["project"] == PROJECT,
+            "A new project page is not empty")
 
     cli.run("add-p0", ["add", "lastdb-p0", "--title", "Primary refuses writes", "--level", "p0",
                        "--owner", "ci-owner", "--area", "lastdb", "--detail", "Do not upgrade.\nSee the PR.", "--json"])

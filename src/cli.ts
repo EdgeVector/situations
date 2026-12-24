@@ -41,7 +41,7 @@ Usage:
   situations [brief] [--repo <owner/name>] [--area <name>]...
       The headline: every P0 and P1, plus notes for area "all".
       With --repo or --area, also the full detail of the items in those areas.
-  situations list                      every item, including ones past review
+  situations list [--past-review]      every item, or only the ones past review
   situations show <slug>
   situations add <slug> --title <t> --level p0|p1|note --owner <name>
                  [--area <name>]... [--detail <text>] [--review-by YYYY-MM-DD]
@@ -63,6 +63,7 @@ P0 and P1, 30 days for notes. Closing an item deletes it.
 type Opts = {
   project?: string;
   json?: boolean;
+  "past-review"?: boolean;
   repo?: string;
   area?: string[];
   title?: string;
@@ -233,6 +234,7 @@ async function run(argv: string[]): Promise<number> {
     options: {
       project: { type: "string" },
       json: { type: "boolean" },
+      "past-review": { type: "boolean" },
       repo: { type: "string" },
       area: { type: "string", multiple: true },
       title: { type: "string" },
@@ -272,9 +274,10 @@ async function run(argv: string[]): Promise<number> {
       return 0;
     }
     case "list": {
-      const items = [...page.items].sort(byRank);
+      const pastOnly = opts["past-review"];
+      const items = page.items.filter((item) => !pastOnly || !isCurrent(item, day)).sort(byRank);
       emit(opts, items, () => {
-        if (!items.length) console.log(`No items in project "${name}".`);
+        if (!items.length) console.log(`No items${pastOnly ? " past review" : ""} in project "${name}".`);
         for (const item of items) console.log(itemBlock(item, day));
       });
       return 0;

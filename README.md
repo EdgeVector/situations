@@ -23,6 +23,7 @@ situations                                  # the headline
 situations brief --repo EdgeVector/lastdb   # headline + detail for that repo's areas
 situations brief --area sharing             # headline + detail for one area
 situations list                             # every item, including ones past review
+situations list --past-review               # only the items past review
 situations show <slug>
 
 situations add <slug> --title "..." --level p0|p1|note --owner <name> \

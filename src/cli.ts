@@ -24,6 +24,8 @@ import {
 } from "./store.ts";
 
 const HEADLINE_LIMIT = 10;
+const PAST_REVIEW_LIMIT = 6;
+const PAST_REVIEW_TITLE = 60;
 const DEFAULT_REVIEW_DAYS: Record<Level, number> = { p0: 7, p1: 7, note: 30 };
 const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const AREA = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -135,6 +137,11 @@ function headlineLine(item: Item): string {
   return `${LABEL[item.level].padEnd(5)} ${item.title}  [${item.areas.join(", ")}] ${item.owner}  (${item.slug})`;
 }
 
+function pastReviewEntry(item: { level: Level; title: string; slug: string; owner: string }): string {
+  const title = item.title.length > PAST_REVIEW_TITLE ? `${item.title.slice(0, PAST_REVIEW_TITLE - 3).trimEnd()}...` : item.title;
+  return `${LABEL[item.level]} ${title} (${item.slug}, ${item.owner})`;
+}
+
 function itemBlock(item: Item, day: string): string {
   const past = isCurrent(item, day) ? "" : "  PAST REVIEW";
   const lines = [`${item.slug} · ${LABEL[item.level]} · ${item.owner} · areas ${item.areas.join(", ")} · review by ${item.review_by}${past}`,
@@ -168,7 +175,7 @@ function brief(page: Page, opts: Opts, day: string) {
     date: day,
     headline: shown,
     over_limit: Math.max(0, headline.length - HEADLINE_LIMIT),
-    past_review: pastReview.map((item) => ({ slug: item.slug, owner: item.owner, review_by: item.review_by })),
+    past_review: pastReview.map((item) => ({ slug: item.slug, level: item.level, title: item.title, owner: item.owner, review_by: item.review_by })),
     areas: [...areas].sort(),
     unmapped_repo: unmappedRepo ? opts.repo : null,
     area_items: areaItems,
@@ -184,7 +191,10 @@ function printBrief(view: ReturnType<typeof brief>, day: string) {
     out.push(`+${view.over_limit} more over the ${HEADLINE_LIMIT}-line limit. Close or merge items: \`situations list\`.`);
   }
   if (view.past_review.length) {
-    out.push(`${view.past_review.length} item(s) past review; owners should renew or close them: ${view.past_review.map((p) => `${p.slug} (${p.owner})`).join(", ")}`);
+    const entries = view.past_review.slice(0, PAST_REVIEW_LIMIT).map(pastReviewEntry);
+    const rest = view.past_review.length - entries.length;
+    if (rest) entries.push(`+${rest} more: \`situations list --past-review\``);
+    out.push(`${view.past_review.length} item(s) past review; owners should renew or close them: ${entries.join("; ")}`);
   }
   if (view.unmapped_repo) out.push(`No areas are set for ${view.unmapped_repo}. Set them with \`situations areas set ${view.unmapped_repo} <area>...\`.`);
   if (view.areas.length) {

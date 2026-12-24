@@ -26,6 +26,9 @@ const manifest = {
     display_name: "situations",
     description: pkg.description,
     homepage_url: "https://github.com/EdgeVector/situations",
+    // Where the App Registry store files the app: one category, up to five tags.
+    category: "productivity",
+    tags: ["agents", "incidents", "status"],
   },
   run: { runtime: "bun", entrypoint: "src/cli.ts" },
   // How the registry installer prepares, links and checks an installed copy.

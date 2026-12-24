@@ -7,7 +7,13 @@
   "metadata": {
     "display_name": "situations",
     "description": "Situations app over LastDB: one short page per project with a headline of current P0s, P1s and notes, and per-area detail for agents.",
-    "homepage_url": "https://github.com/EdgeVector/situations"
+    "homepage_url": "https://github.com/EdgeVector/situations",
+    "category": "productivity",
+    "tags": [
+      "agents",
+      "incidents",
+      "status"
+    ]
   },
   "run": {
     "runtime": "bun",
